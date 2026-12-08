@@ -71,49 +71,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  macos:
-    name: macOS ${{ matrix.arch }} application
-    strategy:
-      fail-fast: false
-      matrix:
-        # Build native Apple Silicon artifacts for version tags and manual runs.
-        arch: >-
-          ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
-            && '["x64", "arm64"]' || '["x64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Python 3.15.1
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.1"
-          architecture: ${{ matrix.arch }}
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python -m pip install -r requirements.txt -r requirements-extra.txt
-      - name: Build application
-        run: python build.py
-      - name: Create .app and ZIP
-        run: |
-          python package.py
-          test -d dist/dupeguru.app
-          ditto -c -k --sequesterRsrc --keepParent dist/dupeguru.app dist/dupeguru-macos-${{ matrix.arch }}.zip
-      - name: Generate SHA-256 checksums
-        run: python scripts/write_artifact_checksums.py dist/dupeguru-macos-${{ matrix.arch }}.zip
-      - name: Upload macOS application
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dupeguru-macos-${{ matrix.arch }}-app-unsigned
-          path: |
-            dist/dupeguru-macos-${{ matrix.arch }}.zip
-            dist/dupeguru-macos-${{ matrix.arch }}.zip.sha256
-          if-no-files-found: error
-          retention-days: 14
-
   linux:
     name: Linux x64 portable
     runs-on: ubuntu-latest
