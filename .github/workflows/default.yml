@@ -4,6 +4,9 @@ name: Default CI/CD
 
 on:
   push:
+    branches: [master]
+    tags: ["**"]
+  workflow_dispatch:
   pull_request:
     branches: [master]
 
