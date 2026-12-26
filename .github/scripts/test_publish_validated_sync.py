@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import tempfile
@@ -113,8 +114,8 @@ class Candidate(unittest.TestCase):
         self.git("remote", "add", "origin", str(Path("remote.git").resolve()))
         self.git("push", "-q", "origin", self.base + ":refs/heads/fork")
         ref = f"refs/heads/sync/validated/{self.base}-{self.source}"
-        env = {"GH_REPO": "example/test", "FORK_BRANCH": "fork", "GH_TOKEN": "dummy"}
-        with patch.dict(os.environ, env), patch.object(sync, "ensure_validation_runs", side_effect=RuntimeError("red")):
+        env = {"GH_REPO": "example/test", "FORK_BRANCH": "fork", "GH_TOKEN": "dummy", "SYNC_TOKEN": "stage-token"}
+        with patch.dict(os.environ, env), patch.object(sync, "wait_for_runs", side_effect=RuntimeError("red")):
             with self.assertRaisesRegex(RuntimeError, "red"):
                 sync.main(self.base, self.source)
         self.assertEqual(sync.remote_tip("refs/heads/fork"), self.base)
@@ -122,7 +123,7 @@ class Candidate(unittest.TestCase):
         tree = self.git("rev-parse", "HEAD^{tree}")
         other = self.git("commit-tree", tree, "-p", self.base, "-p", self.source, "-m", "retry")
         self.git("reset", "--hard", other)
-        with patch.dict(os.environ, env), patch.object(sync, "ensure_validation_runs") as gate, patch.object(
+        with patch.dict(os.environ, env), patch.object(sync, "wait_for_runs") as gate, patch.object(
             sync, "wait_for_checks"
         ):
             sync.main(self.base, self.source)
@@ -130,7 +131,6 @@ class Candidate(unittest.TestCase):
                 "example/test",
                 ref.removeprefix("refs/heads/"),
                 self.candidate,
-                self.base,
             )
         self.assertEqual(sync.remote_tip("refs/heads/fork"), self.candidate)
         self.assertIsNone(sync.remote_tip(ref))
@@ -204,14 +204,24 @@ class MergePaths(unittest.TestCase):
 
 
 class ValidationRuns(unittest.TestCase):
-    def test_dispatch_missing_only(self):
-        items = {"security.yml": {"status": "completed", "conclusion": "success"}}
-        with patch.object(sync, "VALIDATION_WORKFLOWS", ("security.yml", "default.yml")), patch.object(
-            sync, "latest_run", side_effect=lambda repo, wf, branch, sha: items.get(wf)
-        ), patch.object(sync, "dispatch") as dispatch, patch.object(sync, "wait_for_runs") as wait:
-            sync.ensure_validation_runs("example/test", "stage", "sha", "base")
-            dispatch.assert_called_once_with("example/test", "default.yml", "stage", "base")
-            wait.assert_called_once_with("example/test", "stage", "sha")
+    def test_only_push_event_checks_are_eligible(self):
+        common = {"head_sha": "sha", "head_branch": "stage", "status": "completed", "conclusion": "success"}
+        push = dict(common, id=1, event="push")
+        dispatch = dict(common, id=2, event="workflow_dispatch")
+        other_sha = dict(common, id=3, event="push", head_sha="wrong")
+        with patch.object(
+            sync.subprocess, "check_output", return_value=json.dumps({"workflow_runs": [push, dispatch, other_sha]})
+        ) as api:
+            self.assertEqual(sync.latest_run("example/test", "security.yml", "stage", "sha"), push)
+            self.assertIn("event=push", api.call_args.args[0])
+
+    def test_missing_sync_token_stops_before_staging(self):
+        with patch.dict(os.environ, {"GH_REPO": "example/test", "FORK_BRANCH": "fork", "SYNC_TOKEN": ""}), patch.object(
+            sync, "remote_tip"
+        ) as remote:
+            with self.assertRaisesRegex(RuntimeError, "SYNC_TOKEN"):
+                sync.main("base", "source")
+            remote.assert_not_called()
 
     def test_failed_workflow_blocks_publication(self):
         with patch.object(sync, "VALIDATION_WORKFLOWS", ("security.yml",)), patch.object(
