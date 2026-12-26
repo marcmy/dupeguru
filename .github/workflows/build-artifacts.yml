@@ -3,7 +3,7 @@ name: Build artifacts
 
 on:
   push:
-    branches: [master]
+    branches: [master, "sync/validated/**"]
     tags: ["v*"]
   pull_request:
     branches: [master]

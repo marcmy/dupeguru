@@ -85,7 +85,7 @@ def latest_run(repo, workflow, branch, sha):
                 "GET",
                 f"repos/{repo}/actions/workflows/{workflow}/runs",
                 "-f",
-                "event=workflow_dispatch",
+                "event=push",
                 "-f",
                 f"branch={branch}",
                 "-f",
@@ -99,16 +99,9 @@ def latest_run(repo, workflow, branch, sha):
     matches = [
         run
         for run in data["workflow_runs"]
-        if run["head_sha"] == sha and run["head_branch"] == branch and run["event"] == "workflow_dispatch"
+        if run["head_sha"] == sha and run["head_branch"] == branch and run["event"] == "push"
     ]
     return max(matches, key=lambda run: run["id"], default=None)
-
-
-def dispatch(repo, workflow, branch, base):
-    args = ["gh", "workflow", "run", workflow, "--repo", repo, "--ref", branch]
-    if workflow == "security.yml":
-        args.extend(["-f", f"sync_base={base}"])
-    subprocess.run(args, stdout=sys.stderr, check=True)
 
 
 def wait_for_runs(repo, branch, sha, timeout=30 * 60, interval=30):
@@ -128,14 +121,6 @@ def wait_for_runs(repo, branch, sha, timeout=30 * 60, interval=30):
             raise RuntimeError("Timed out waiting for " + ", ".join(pending))
         log("Waiting for " + ", ".join(pending))
         time.sleep(interval)
-
-
-def ensure_validation_runs(repo, branch, sha, base):
-    # GITHUB_TOKEN pushes do not trigger push workflows. Explicit dispatch does.
-    for workflow in VALIDATION_WORKFLOWS:
-        if latest_run(repo, workflow, branch, sha) is None:
-            dispatch(repo, workflow, branch, base)
-    wait_for_runs(repo, branch, sha)
 
 
 def verify_candidate(candidate, base, source, tree):
@@ -206,6 +191,10 @@ def publish(candidate, base, ref):
 def main(base, source):
     repo = os.environ["GH_REPO"]
     fork_ref = "refs/heads/" + os.environ["FORK_BRANCH"]
+    token = os.environ.get("SYNC_TOKEN")
+    if not token:
+        raise RuntimeError("Configure the upstream-sync environment SYNC_TOKEN to trigger eligible push checks.")
+    stage_auth = {**os.environ, "GH_TOKEN": token}
     candidate = git("rev-parse", "HEAD")
     tree = git("rev-parse", "HEAD^{tree}")
     verify_candidate(candidate, base, source, tree)
@@ -219,17 +208,18 @@ def main(base, source):
         verify_candidate(candidate, base, source, tree)
         log("Resuming existing validation candidate " + candidate)
     else:
-        git(*PUSH_ARGS, f"{candidate}:{ref}")
+        git(*PUSH_ARGS, f"{candidate}:{ref}", env=stage_auth)
         if remote_tip(ref) != candidate:
             raise RuntimeError("Validation ref does not contain the expected commit.")
         log("Staged " + candidate + " for required checks.")
-    ensure_validation_runs(repo, ref.removeprefix("refs/heads/"), candidate, base)
+    # Only real push-event workflow checks can satisfy GitHub branch rules.
+    wait_for_runs(repo, ref.removeprefix("refs/heads/"), candidate)
     wait_for_checks(repo, candidate)
     publish(candidate, base, fork_ref)
     git("reset", "--hard", candidate)
     try:
         # Delete only our exact ref; failure leaves a harmless diagnostic branch.
-        git(*PUSH_ARGS, f"--force-with-lease={ref}:{candidate}", f":{ref}")
+        git(*PUSH_ARGS, f"--force-with-lease={ref}:{candidate}", f":{ref}", env=stage_auth)
     except subprocess.CalledProcessError:
         log("::warning::Validated merge published; temporary ref cleanup failed.")
     print(candidate)

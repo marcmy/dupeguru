@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [master]
   push:
-    branches: [master]
+    branches: [master, "sync/validated/**"]
   schedule:
     - cron: "37 8 * * 1" # Weekly Monday audit (UTC)
   workflow_dispatch:
@@ -57,20 +57,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Validate the automated sync scan range
-        if: github.event_name == 'workflow_dispatch' && inputs.sync_base != ''
+        id: sync-range
+        if: (github.event_name == 'workflow_dispatch' && inputs.sync_base != '') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/sync/validated/'))
         shell: bash
         env:
           SYNC_BASE: ${{ inputs.sync_base }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" == sync/validated/* ]]; then
+              # A new validation branch has an all-zero push base; scan the
+              # actual candidate's first parent, not the entire history.
+              read -r head parent source extra <<< "$(git rev-list --parents -n 1 HEAD)"
+              [[ -z "$extra" && "$GITHUB_REF_NAME" == "sync/validated/$parent-$source" ]]
+              SYNC_BASE="$parent"
+          fi
           [[ "$SYNC_BASE" =~ ^[0-9a-f]{40}$ ]]
           test "$SYNC_BASE" != "$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$SYNC_BASE" HEAD
+          echo "base=$SYNC_BASE" >> "$GITHUB_OUTPUT"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Check new commits for verified secrets
         uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
         with:
-          base: ${{ inputs.sync_base || '' }}
-          head: ${{ inputs.sync_base != '' && github.sha || '' }}
+          base: ${{ steps.sync-range.outputs.base }}
+          head: ${{ steps.sync-range.outputs.head }}
           extra_args: --results=verified
 
   python-audit:
