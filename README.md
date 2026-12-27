@@ -31,7 +31,8 @@ For windows instructions see the [Windows Instructions](Windows.md).
 For macos instructions (qt version) see the [macOS Instructions](macos.md).
 
 ### Prerequisites
-* [Python 3.7+][python]
+* [Python 3.10+][python]
+* [uv 0.14.0][uv] (for installing development dependencies and refreshing the lockfile)
 * PyQt5
 
 ### System Setup
@@ -44,10 +45,6 @@ When running in a linux based environment the following system packages or equiv
 
 Note: On some linux systems pyrcc5 is not put on the path when installing python3-pyqt5, this will cause some issues with the resource files (and icons). These systems should have a respective pyqt5-dev-tools package, which should also be installed. The presence of pyrcc5 can be checked with `which pyrcc5`.  Debian based systems need the extra package, and Arch does not.
 
-To create packages the following are also needed:
-* python3-setuptools
-* debhelper
-
 ### Building with Make
 dupeGuru comes with a makefile that can be used to build and run:
 
@@ -58,36 +55,44 @@ dupeGuru comes with a makefile that can be used to build and run:
     $ cd <dupeGuru directory>
     $ python3 -m venv --system-site-packages ./env
     $ source ./env/bin/activate
-    $ pip install -r requirements.txt
+    $ uv pip install -r pylock.toml
     $ python build.py
     $ python run.py
 
-### Generating Debian/Ubuntu package
-To generate packages the extra requirements in requirements-extra.txt must be installed, the
-steps are as follows:
+### Generating a Debian package
+Use a distribution with the build dependencies listed in `pkg/debian/control`,
+such as Debian 13 (Trixie). Install those packages and `build-essential` with
+your package manager. From the repository root, run:
 
-    $ cd <dupeGuru directory>
-    $ python3 -m venv --system-site-packages ./env
-    $ source ./env/bin/activate
-    $ pip install -r requirements.txt -r requirements-extra.txt
-    $ python build.py --clean
-    $ python package.py
+    $ /usr/bin/python3 package.py
 
-This can be made a one-liner (once in the directory) as:
-
-    $ bash -c "python3 -m venv --system-site-packages env && source env/bin/activate && pip install -r requirements.txt -r requirements-extra.txt && python build.py --clean && python package.py"
+This builds the Qt resources, help, translations, and native extensions from source
+and writes the `.deb` to `build/`. No virtual environment, uv install, or separate
+application build is needed for this package.
 
 ## Running tests
 
-The complete test suite is run with [Tox 1.7+][tox]. If you have it installed system-wide, you
+The complete test suite is run with [tox 4][tox]. If you have it installed system-wide, you
 don't even need to set up a virtualenv. Just `cd` into the root project folder and run `tox`.
 
 If you don't have Tox system-wide, install it in your virtualenv with `pip install tox` and then
 run `tox`.
 
-You can also run automated tests without Tox. Extra requirements for running tests are in
-`requirements-extra.txt`. So, you can do `pip install -r requirements-extra.txt` inside your
-virtualenv and then `py.test core hscommon`
+To run the tests without tox, activate your virtual environment and run:
+
+    $ uv pip install -r pylock.toml
+    $ python build.py --modules
+    $ python -m pytest dupeguru/core dupeguru/hscommon
+
+## Updating dependencies
+
+Runtime dependencies and development dependency groups are declared in `pyproject.toml`.
+After editing them, regenerate and commit the cross-platform PEP 751 lockfile:
+
+    $ uv pip compile --universal --group dev pyproject.toml -o pylock.toml
+
+Add `--upgrade` to refresh all pinned versions within the declared bounds. The lockfile
+covers both runtime dependencies and the `dev` group; Linux still uses system PyQt5.
 
 [dupeguru]: https://dupeguru.voltaicideas.net/
 [cross-toolkit]: http://www.hardcoded.net/articles/cross-toolkit-software
@@ -95,3 +100,4 @@ virtualenv and then `py.test core hscommon`
 [python]: http://www.python.org/
 [pyqt]: http://www.riverbankcomputing.com
 [tox]: https://tox.readthedocs.org/en/latest/
+[uv]: https://docs.astral.sh/uv/getting-started/installation/

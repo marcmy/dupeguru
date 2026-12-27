@@ -123,8 +123,10 @@ class Candidate(unittest.TestCase):
         tree = self.git("rev-parse", "HEAD^{tree}")
         other = self.git("commit-tree", tree, "-p", self.base, "-p", self.source, "-m", "retry")
         self.git("reset", "--hard", other)
-        with patch.dict(os.environ, env), patch.object(sync, "wait_for_runs") as gate, patch.object(
-            sync, "wait_for_checks"
+        with (
+            patch.dict(os.environ, env),
+            patch.object(sync, "wait_for_runs") as gate,
+            patch.object(sync, "wait_for_checks"),
         ):
             sync.main(self.base, self.source)
             gate.assert_called_once_with(
@@ -216,18 +218,22 @@ class ValidationRuns(unittest.TestCase):
             self.assertIn("event=push", api.call_args.args[0])
 
     def test_missing_sync_token_stops_before_staging(self):
-        with patch.dict(os.environ, {"GH_REPO": "example/test", "FORK_BRANCH": "fork", "SYNC_TOKEN": ""}), patch.object(
-            sync, "remote_tip"
-        ) as remote:
+        with (
+            patch.dict(os.environ, {"GH_REPO": "example/test", "FORK_BRANCH": "fork", "SYNC_TOKEN": ""}),
+            patch.object(sync, "remote_tip") as remote,
+        ):
             with self.assertRaisesRegex(RuntimeError, "SYNC_TOKEN"):
                 sync.main("base", "source")
             remote.assert_not_called()
 
     def test_failed_workflow_blocks_publication(self):
-        with patch.object(sync, "VALIDATION_WORKFLOWS", ("security.yml",)), patch.object(
-            sync,
-            "latest_run",
-            return_value={"status": "completed", "conclusion": "failure"},
+        with (
+            patch.object(sync, "VALIDATION_WORKFLOWS", ("security.yml",)),
+            patch.object(
+                sync,
+                "latest_run",
+                return_value={"status": "completed", "conclusion": "failure"},
+            ),
         ):
             with self.assertRaisesRegex(RuntimeError, "security.yml"):
                 sync.wait_for_runs("example/test", "stage", "sha", timeout=1, interval=0)

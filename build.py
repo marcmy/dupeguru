@@ -1,23 +1,13 @@
-# Copyright 2017 Virgil Dupras
-#
-# This software is licensed under the "GPLv3" License as described in the "LICENSE" file,
-# which should be included with this package. The terms are also available at
-# http://www.gnu.org/licenses/gpl-3.0.html
+# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-FileCopyrightText: 2017 Virgil Dupras
+# SPDX-FileCopyrightText: 2019-2026 Andrew Senetar and dupeGuru contributors
 
-from pathlib import Path
-import sys
-from optparse import OptionParser
 import shutil
-from multiprocessing import Pool
-
-from hscommon import sphinxgen
-from hscommon.build import (
-    add_to_pythonpath,
-    print_and_do,
-    fix_qt_resource_file,
-)
-from hscommon import loc
 import subprocess
+import sys
+from multiprocessing import Pool
+from optparse import OptionParser
+from pathlib import Path
 
 
 def parse_args():
@@ -61,6 +51,8 @@ def parse_args():
 
 
 def build_one_help(language):
+    from dupeguru.hscommon import sphinxgen
+
     print(f"Generating Help in {language}")
     current_path = Path(".").absolute()
     changelog_path = current_path.joinpath("help", "changelog")
@@ -89,6 +81,8 @@ def build_help():
 
 
 def build_localizations():
+    from dupeguru.hscommon import loc
+
     loc.compile_all_po("locale")
     locale_dest = Path("build", "locale")
     if locale_dest.exists():
@@ -97,21 +91,27 @@ def build_localizations():
 
 
 def build_updatepot():
+    from dupeguru.hscommon import loc
+
     print("Building .pot files from source files")
     print("Building core.pot")
-    loc.generate_pot(["core"], Path("locale", "core.pot"), ["tr"])
+    loc.generate_pot(["dupeguru/core"], Path("locale", "core.pot"), ["tr"])
     print("Building columns.pot")
-    loc.generate_pot(["core"], Path("locale", "columns.pot"), ["coltr"])
+    loc.generate_pot(["dupeguru/core"], Path("locale", "columns.pot"), ["coltr"])
     print("Building ui.pot")
-    loc.generate_pot(["qt"], Path("locale", "ui.pot"), ["tr"], merge=True)
+    loc.generate_pot(["dupeguru/qt"], Path("locale", "ui.pot"), ["tr"], merge=True)
 
 
 def build_mergepot():
+    from dupeguru.hscommon import loc
+
     print("Updating .po files using .pot files")
     loc.merge_pots_into_pos("locale")
 
 
 def build_normpo():
+    from dupeguru.hscommon import loc
+
     loc.normalize_all_pos("locale")
 
 
@@ -122,6 +122,8 @@ def build_pe_modules():
 
 
 def build_normal():
+    from dupeguru.hscommon.build import add_to_pythonpath, fix_qt_resource_file, print_and_do
+
     print("Building dupeGuru with UI qt")
     add_to_pythonpath(".")
     print("Building dupeGuru")
@@ -129,15 +131,15 @@ def build_normal():
     print("Building localizations")
     build_localizations()
     print("Building Qt stuff")
-    Path("qt", "dg_rc.py").unlink(missing_ok=True)
-    print_and_do("pyrcc5 {} > {}".format(Path("qt", "dg.qrc"), Path("qt", "dg_rc.py")))
-    fix_qt_resource_file(Path("qt", "dg_rc.py"))
+    Path("dupeguru", "qt", "dg_rc.py").unlink(missing_ok=True)
+    print_and_do("pyrcc5 {} > {}".format(Path("dupeguru", "qt", "dg.qrc"), Path("dupeguru", "qt", "dg_rc.py")))
+    fix_qt_resource_file(Path("dupeguru", "qt", "dg_rc.py"))
     build_help()
 
 
 def main():
-    if sys.version_info < (3, 7):
-        sys.exit("Python < 3.7 is unsupported.")
+    if sys.version_info < (3, 10):
+        sys.exit("Python < 3.10 is unsupported.")
     options = parse_args()
     if options.clean and Path("build").exists():
         shutil.rmtree("build")

@@ -1,7 +1,8 @@
 PYTHON ?= python3
+UV ?= uv
 PYTHON_VERSION_MINOR := $(shell ${PYTHON} -c "import sys; print(sys.version_info.minor)")
 PYRCC5 ?= pyrcc5
-REQ_MINOR_VERSION = 7
+REQ_MINOR_VERSION = 10
 PREFIX ?= /usr/local
 
 # Window compatability via Msys2
@@ -20,7 +21,7 @@ else
 endif
 
 # Set this variable if all dependencies are already met on the system. We will then avoid the
-# whole vitualenv creation and pip install dance.
+# whole virtualenv creation and dependency installation.
 NO_VENV ?=
 
 ifdef NO_VENV
@@ -35,7 +36,7 @@ endif
 # Our build scripts are not very "make like" yet and perform their task in a bundle. For now, we
 # use one of each file to act as a representative, a target, of these groups.
 
-packages = hscommon core qt
+packages = dupeguru
 localedirs = $(wildcard locale/*/LC_MESSAGES)
 pofiles = $(wildcard locale/*/LC_MESSAGES/*.po)
 mofiles = $(patsubst %.po,%.mo,$(pofiles))
@@ -43,7 +44,7 @@ mofiles = $(patsubst %.po,%.mo,$(pofiles))
 vpath %.po $(localedirs)
 vpath %.mo $(localedirs)
 
-all: | env i18n modules qt/dg_rc.py
+all: | env i18n modules dupeguru/qt/dg_rc.py
 	@echo "Build complete! You can run dupeGuru with 'make run'"
 
 run:
@@ -65,19 +66,20 @@ endif
 
 env: | reqs
 ifndef NO_VENV
+env: env/.dependencies-installed
+
+env/.dependencies-installed: pylock.toml | reqs
 	@echo "Creating our virtualenv"
-	${PYTHON} -m venv env
-	$(VENV_PYTHON) -m pip install -r requirements.txt
-# We can't use the "--system-site-packages" flag on creation because otherwise we end up with
-# the system's pip and that messes up things in some cases (notably in Gentoo).
-	${PYTHON} -m venv --upgrade ${VENV_OPTIONS} env
+	${PYTHON} -m venv --without-pip ${VENV_OPTIONS} env
+	$(UV) --preview-features pylock pip install --python $(VENV_PYTHON) -r pylock.toml
+	touch $@
 endif
 
 build/help: | env
 	$(VENV_PYTHON) build.py --doc
 
-qt/dg_rc.py: qt/dg.qrc
-	$(PYRCC5) qt/dg.qrc > qt/dg_rc.py
+dupeguru/qt/dg_rc.py: dupeguru/qt/dg.qrc
+	$(PYRCC5) dupeguru/qt/dg.qrc > dupeguru/qt/dg_rc.py
 
 i18n: $(mofiles)
 
@@ -118,6 +120,6 @@ uninstall:
 clean:
 	-rm -rf build
 	-rm locale/*/LC_MESSAGES/*.mo
-	-rm core/pe/*.$(SO) qt/pe/*.$(SO)
+	-rm dupeguru/core/pe/*.$(SO) dupeguru/qt/pe/*.$(SO)
 
 .PHONY: clean normpo mergepot modules i18n reqs run pyc install uninstall all

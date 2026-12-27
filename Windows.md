@@ -2,16 +2,13 @@
 
 ### Prerequisites
 
-- [Python 3.7+][python]
+- [Python 3.10+][python]
+- [uv 0.14.0][uv]
 - [Visual Studio 2019][vs] or [Visual Studio Build Tools 2019][vsBuildTools] with the Windows 10 SDK
 - [nsis][nsis] (for installer creation)
 - [msys2][msys2] (for using makefile method)
 
 NOTE: When installing Visual Studio or the Visual Studio Build Tools with the Windows 10 SDK on versions of Windows below 10 be sure to make sure that the Universal CRT is installed before installing Visual studio as noted in the [Windows 10 SDK Notes][win10sdk] and found at [KB2999226][KB2999226].
-
-After installing python it is recommended to update setuptools before compiling packages.  To update run (example is for python launcher and 3.8):
-
-    $ py -3.8 -m pip install --upgrade setuptools
 
 More details on setting up python for compiling packages on windows can be found on the [python wiki][pythonWindowsCompilers] Take note of the required vc++ versions.
 
@@ -21,8 +18,7 @@ More details on setting up python for compiling packages on windows can be found
 From the repository root, create an isolated build environment:
 
     py -3.15 -m venv .venv
-    .\.venv\Scripts\python.exe -m pip install --upgrade pip setuptools wheel
-    .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-extra.txt
+    uv --preview-features pylock pip install --no-build --python .\.venv\Scripts\python.exe -r pylock.toml
     .\.venv\Scripts\python.exe build.py
 
 For an installer, install NSIS first and then run:
@@ -33,12 +29,12 @@ The portable application is in dist/dupeguru-win64/ and the installer is
 in dist/dupeGuru_win64_<version>.exe. Python 3.15 requires PyInstaller 6.21+.
 
 ### With build.py (preferred)
-To build with a different python version 3.7 vs 3.8 or 32 bit vs 64 bit specify that version instead of -3.8 to the `py` command below.  If you want to build additional versions while keeping all virtual environments setup use a different location for each virtual environment.
+To build with a different supported Python version or architecture (32-bit or 64-bit), select that interpreter with the `py` command below instead of `-3.10`.  If you want to build additional versions while keeping all virtual environments setup use a different location for each virtual environment.
 
     $ cd <dupeGuru directory>
-    $ py -3.8 -m venv .\env
+    $ py -3.10 -m venv .\env
     $ .\env\Scripts\activate
-    $ pip install -r requirements.txt
+    $ uv pip install -r pylock.toml
     $ python build.py
     $ python run.py
 
@@ -51,16 +47,16 @@ It is possible to build dupeGuru with the makefile on windows using a compatable
 Then the following execution of the makefile should work.  Pass the correct value for PYTHON to the makefile if not on the path as python3.
 
     $ cd <dupeGuru directory>
-    $ make PYTHON='py -3.8'
+    $ make PYTHON='py -3.10'
     $ make run
 
 ### Generate Windows Installer Packages
-You need to use the respective x86 or x64 version of python to build the 32 bit and 64 bit versions.  The build scripts will automatically detect the python architecture for you. When using build.py make sure the resulting python works before continuing to package.py.  NOTE: package.py looks for the 'makensis' executable in the default location for a 64 bit windows system.  The extra requirements need to be installed to run packaging: `pip install -r requirements-extra.txt`. Run the following in the respective virtual environment.
+Use the x86 or x64 version of Python for the respective 32-bit or 64-bit build. The build scripts detect the Python architecture automatically. After building and running dupeGuru, run the following in the same virtual environment. The lockfile already includes PyInstaller, and `package.py` looks for `makensis` in the default location for a 64-bit Windows system.
 
     $ python package.py
 
 ### Running tests
-The complete test suite can be run with tox just like on linux. NOTE: The extra requirements need to be installed to run unit tests: `pip install -r requirements-extra.txt`.
+Run the test suite with tox or follow the [manual instructions](README.md#running-tests).
 
 [python]: http://www.python.org/
 [nsis]: http://nsis.sourceforge.net/Main_Page
@@ -70,3 +66,4 @@ The complete test suite can be run with tox just like on linux. NOTE: The extra 
 [KB2999226]: https://support.microsoft.com/en-us/help/2999226/update-for-universal-c-runtime-in-windows
 [pythonWindowsCompilers]: https://wiki.python.org/moin/WindowsCompilers
 [msys2]: http://www.msys2.org/
+[uv]: https://docs.astral.sh/uv/getting-started/installation/

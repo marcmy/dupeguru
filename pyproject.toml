@@ -1,9 +1,119 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
-[tool.black]
+
+[project]
+name = "dupeGuru"
+dynamic = ["version"]
+description = "dupeGuru is a tool to find duplicate files on your computer."
+readme = "README.md"
+authors = [
+    {name = "Virgil Dupras"},
+    {name = "Andrew Senetar", email = "arsenetar@voltaicideas.net"},
+]
+maintainers = [
+    {name = "Andrew Senetar", email = "arsenetar@voltaicideas.net"},
+]
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "dupeguru/hscommon/LICENSE"]
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Desktop Environment :: File Managers",
+]
+dependencies = [
+    "Send2Trash>=2.2.0,<3.0.0",
+    "mutagen>=1.48.1,<2.0.0",
+    "distro>=1.9.0,<2.0.0",
+    # Windows PyQt5 5.15.12 misreports the Qt plugin path under PyInstaller.
+    "PyQt5 >=5.15.0,<5.15.12; sys_platform == 'win32'",
+    "PyQt5 >=5.15.0,<6.0; sys_platform != 'linux' and sys_platform != 'win32'",
+    "pywin32>=312; sys_platform == 'win32'",
+    "semantic-version>=2.10.0,<3.0.0",
+    "xxhash>=4.1.0,<5.0.0",
+]
+
+[project.urls]
+Homepage = "https://dupeguru.voltaicideas.net/"
+Repository = "https://github.com/arsenetar/dupeguru.git"
+Issues = "https://github.com/arsenetar/dupeguru/issues"
+
+[project.scripts]
+dupeguru = "run:main"
+
+[dependency-groups]
+build = [
+    "polib>=1.2.0,<2.0.0",
+    "sphinx>=5.3.0,<8.0.0; python_version < '3.13'",
+    "sphinx>=9.2.0,<10.0.0; python_version >= '3.13'",
+    "setuptools>=77",
+]
+test = ["pytest>=9.2.0,<10"]
+lint = ["ruff", "mypy"]
+package = [
+    "pyinstaller>=6.21,<7.0",
+    "PyQt5>=5.15,<6; sys_platform == 'linux'",
+]
+dev = [
+    {include-group = "build"},
+    {include-group = "test"},
+    {include-group = "lint"},
+    {include-group = "package"},
+]
+
+[tool.uv]
+# Newer PyQt5-Qt5 releases do not publish Windows wheels.
+constraint-dependencies = ["PyQt5-Qt5==5.15.2; sys_platform == 'win32'"]
+
+[tool.setuptools]
+include-package-data = true
+py-modules = ["run"]
+
+[tool.setuptools.dynamic]
+version = {attr = "dupeguru.core.__version__"}
+
+[tool.setuptools.packages.find]
+namespaces = false
+
+[tool.ruff]
 line-length = 120
-[tool.isort]
-# make it compatible with black
-profile = "black"
-skip_gitignore = true
+target-version = "py310"
+extend-exclude = [".tox", "env*", "build", "help", "dupeguru/qt/dg_rc.py", "pkg"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["dupeguru"]
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = [
+    "PyQt5",
+    "PyQt5.*",
+    "mutagen",
+    "mutagen.*",
+    "xxhash",
+    "distro",
+    "send2trash",
+    "send2trash.*",
+    "semantic_version",
+    "polib",
+    "sphinx",
+    "sphinx.*",
+    "PIL",
+    "PIL.*",
+]
+ignore_missing_imports = true
