@@ -37,11 +37,15 @@ jobs:
           # Prefix the list here with "+" to use these queries and those in the config file.
           # queries: ./path/to/local/query, your-org/your-repo/queries@main
       - if: matrix.language == 'cpp'
+        name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.1"
+      - if: matrix.language == 'cpp'
         name: Build Cpp
         run: |
-          sudo apt-get update
-          sudo apt-get install python3-pyqt5
-          make modules
+          python -m pip install --only-binary=:all: "setuptools==84.2.1"
+          python build.py --modules
       - if: matrix.language == 'python'
         name: Autobuild
         uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

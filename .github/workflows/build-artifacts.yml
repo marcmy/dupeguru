@@ -30,10 +30,12 @@ jobs:
         with:
           python-version: "3.15.1"
           architecture: x64
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python -m pip install -r requirements.txt -r requirements-extra.txt
+        run: uv --preview-features pylock pip install --no-build --system --python python -r pylock.toml
       - name: Install NSIS
         shell: pwsh
         run: choco install nsis --yes --no-progress
@@ -83,10 +85,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15.1"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python -m pip install -r requirements.txt -r requirements-extra.txt "PyQt5>=5.15,<6" "pyinstaller>=6.21,<7"
+        run: uv --preview-features pylock pip install --no-build --system --python python -r pylock.toml
       - name: Build application
         run: python build.py
       - name: Build portable application

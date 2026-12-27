@@ -98,8 +98,8 @@ jobs:
           python-version: "3.15.1"
       - name: Install pinned audit tool
         run: python -m pip install --upgrade pip -r requirements-audit.txt
-      - name: Audit complete Python requirements
-        run: python -m pip_audit -r requirements.txt -r requirements-extra.txt --progress-spinner off --format json --output pip-audit.json
+      - name: Audit all locked Python dependencies
+        run: python -m pip_audit --locked . --progress-spinner off --format json --output pip-audit.json
       - name: Upload machine-readable security report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
