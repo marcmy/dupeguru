@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2017 Virgil Dupras
 # SPDX-FileCopyrightText: 2019-2026 Andrew Senetar and dupeGuru contributors
 
+import os
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,9 @@ def parse_args():
     )
     parser.add_option("--doc", action="store_true", dest="doc", help="Build only the help file (en)")
     parser.add_option("--alldoc", action="store_true", dest="all_doc", help="Build only the help file in all languages")
+    parser.add_option(
+        "--system-docs", action="store_true", dest="system_docs", help="Use system-managed documentation tools"
+    )
     parser.add_option("--loc", action="store_true", dest="loc", help="Build only localization")
     parser.add_option(
         "--updatepot",
@@ -47,6 +51,8 @@ def parse_args():
         help="Build the python modules.",
     )
     options, args = parser.parse_args()
+    if options.system_docs and not (options.doc or options.all_doc):
+        parser.error("--system-docs requires --doc or --alldoc")
     return options
 
 
@@ -73,9 +79,49 @@ def build_one_help(language):
     )
 
 
-def build_help():
+def docs_python(root: Path) -> Path:
+    """Create or synchronize the separate, locked documentation environment."""
+    uv = shutil.which("uv")
+    if uv is None:
+        raise RuntimeError("uv is required to build locked help; install uv or use distro-managed --system-docs.")
+    env = root / "build" / ".docs-env"
+    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file():
+        subprocess.check_call([uv, "venv", "--python", "3.13", str(env)])
+    subprocess.check_call(
+        [
+            uv,
+            "--preview-features",
+            "pylock",
+            "pip",
+            "sync",
+            "--no-build",
+            "--python",
+            str(python),
+            str(root / "pylock.docs.toml"),
+        ]
+    )
+    return python
+
+
+def build_help(all_languages=False, system_docs=False):
+    if not system_docs:
+        root = Path(__file__).resolve().parent
+        # The subprocess ignores inherited Python environment/user site packages, and only the
+        # docs venv receives Sphinx/Docutils. The caller's app interpreter is unchanged.
+        python = docs_python(root)
+        mode = "--alldoc" if all_languages else "--doc"
+        subprocess.check_call(
+            [str(python), "-E", "-s", str(root / "build.py"), mode, "--system-docs"],
+            cwd=root,
+        )
+        return
+
+    if not all_languages:
+        build_one_help("en")
+        return
     languages = ["en", "de", "fr", "hy", "ru", "uk"]
-    # Running with Pools as for some reason sphinx seems to cross contaminate the output otherwise
+    # Isolate Sphinx between languages to avoid cross-contaminating the output.
     with Pool(len(languages)) as p:
         p.map(build_one_help, languages)
 
@@ -134,7 +180,7 @@ def build_normal():
     Path("dupeguru", "qt", "dg_rc.py").unlink(missing_ok=True)
     print_and_do("pyrcc5 {} > {}".format(Path("dupeguru", "qt", "dg.qrc"), Path("dupeguru", "qt", "dg_rc.py")))
     fix_qt_resource_file(Path("dupeguru", "qt", "dg_rc.py"))
-    build_help()
+    build_help(all_languages=True)
 
 
 def main():
@@ -145,10 +191,8 @@ def main():
         shutil.rmtree("build")
     if not Path("build").exists():
         Path("build").mkdir()
-    if options.doc:
-        build_one_help("en")
-    elif options.all_doc:
-        build_help()
+    if options.doc or options.all_doc:
+        build_help(all_languages=bool(options.all_doc), system_docs=bool(options.system_docs))
     elif options.loc:
         build_localizations()
     elif options.updatepot:

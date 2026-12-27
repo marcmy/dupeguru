@@ -98,7 +98,7 @@ jobs:
           python-version: "3.15.1"
       - name: Install pinned audit tool
         run: python -m pip install --upgrade pip -r requirements-audit.txt
-      - name: Audit all locked Python dependencies
+      - name: Audit application and documentation lockfiles
         run: python -m pip_audit --locked . --progress-spinner off --format json --output pip-audit.json
       - name: Upload machine-readable security report
         if: always()
@@ -119,3 +119,5 @@ jobs:
           persist-credentials: false
       - name: Test merge preservation and validated publication
         run: python3 -m unittest discover -s .github/scripts -p test_publish_validated_sync.py -v
+      - name: Verify documentation lock and isolated build routing
+        run: python3 -m unittest discover -s .github/scripts -p test_documentation_build.py -v

@@ -8,6 +8,9 @@
 - [nsis][nsis] (for installer creation)
 - [msys2][msys2] (for using makefile method)
 
+Full help is built by uv in an isolated Python 3.13+ environment; the application
+continues to use your selected Python 3.10+ interpreter. See [Building help](README.md#building-help).
+
 NOTE: When installing Visual Studio or the Visual Studio Build Tools with the Windows 10 SDK on versions of Windows below 10 be sure to make sure that the Universal CRT is installed before installing Visual studio as noted in the [Windows 10 SDK Notes][win10sdk] and found at [KB2999226][KB2999226].
 
 More details on setting up python for compiling packages on windows can be found on the [python wiki][pythonWindowsCompilers] Take note of the required vc++ versions.

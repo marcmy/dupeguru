@@ -32,7 +32,7 @@ For macos instructions (qt version) see the [macOS Instructions](macos.md).
 
 ### Prerequisites
 * [Python 3.10+][python]
-* [uv 0.14.0][uv] (for installing development dependencies and refreshing the lockfile)
+* [uv 0.14.0][uv] (for installing development dependencies and building help from its separate lock)
 * PyQt5
 
 ### System Setup
@@ -59,6 +59,16 @@ dupeGuru comes with a makefile that can be used to build and run:
     $ python build.py
     $ python run.py
 
+### Building help
+
+`python build.py` builds the app with your selected Python (3.10+) and generates
+all six languages of HTML help using a separate Python 3.13+ environment in
+`build/.docs-env`. uv creates that environment on demand (downloading Python
+3.13 if necessary) and synchronizes it with `pylock.docs.toml`; it reuses the
+environment on subsequent builds. Run `python build.py --doc` for English help
+only or `python build.py --alldoc` for all languages. Native-only
+`python build.py --modules` and tests never provision the documentation environment.
+
 ### Generating a Debian package
 Use a distribution with the build dependencies listed in `pkg/debian/control`,
 such as Debian 13 (Trixie). Install those packages and `build-essential` with
@@ -68,7 +78,11 @@ your package manager. From the repository root, run:
 
 This builds the Qt resources, help, translations, and native extensions from source
 and writes the `.deb` to `build/`. No virtual environment, uv install, or separate
-application build is needed for this package.
+application build is needed for this package. Distribution builds with
+`NO_VENV=yes` use the distro-provided Sphinx/Docutils without downloading Python
+or packages. Maintainers must use the distribution's security-patched packages
+(including fixes for CVE-2026-144963 and CVE-2026-144966); this explicit offline
+mode is not the normal locked developer/CI build.
 
 ## Running tests
 
@@ -89,10 +103,14 @@ To run the tests without tox, activate your virtual environment and run:
 Runtime dependencies and development dependency groups are declared in `pyproject.toml`.
 After editing them, regenerate and commit the cross-platform PEP 751 lockfile:
 
-    $ uv pip compile --universal --group dev pyproject.toml -o pylock.toml
+    $ uv --preview-features pylock pip compile --universal --python-version 3.10 --group dev pyproject.toml -o pylock.toml
+    $ uv --preview-features pylock pip compile --universal --python-version 3.13 --group docs pyproject.toml -o pylock.docs.toml
 
-Add `--upgrade` to refresh all pinned versions within the declared bounds. The lockfile
-covers both runtime dependencies and the `dev` group; Linux still uses system PyQt5.
+Add `--upgrade` to refresh pinned versions within the declared bounds. The first
+lock contains runtime/build/test/packaging dependencies for Python 3.10+; the
+second contains the modern documentation dependencies and the runtime imports
+needed by autodoc. Both root lockfiles are included in the existing
+`pip-audit --locked .` security audit.
 
 [dupeguru]: https://dupeguru.voltaicideas.net/
 [cross-toolkit]: http://www.hardcoded.net/articles/cross-toolkit-software
