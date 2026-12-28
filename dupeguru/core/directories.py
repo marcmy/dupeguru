@@ -43,6 +43,16 @@ class InvalidPathError(Exception):
     """The path being added is invalid"""
 
 
+def _path_key(path):
+    # String form that compares like ``Path`` equality (case-insensitive on Windows).
+    return os.path.normcase(str(path))
+
+
+def _is_within(key, ancestor_key):
+    """Whether ``key`` is ``ancestor_key`` or below it. Both come from :func:`_path_key`."""
+    return key == ancestor_key or key.startswith(os.path.join(ancestor_key, ""))
+
+
 class Directories:
     """Holds user folder selection.
 
@@ -89,7 +99,27 @@ class Directories:
             return DirectoryState.EXCLUDED
         return DirectoryState.NORMAL
 
-    def _get_files(self, from_path, fileclasses, j):
+    @staticmethod
+    def _first_visit(path, visited):
+        """Records the real folder behind ``path`` in ``visited`` and returns whether it's new.
+
+        A symlink or junction can point back to one of its ancestors (a folder loop) or to a
+        folder that is also reachable through another path. Walking it again would make the scan
+        go around the loop until paths get too long, and yield the same files under different
+        paths, which would then be reported as duplicates of themselves.
+        """
+        key = fs.folder_key(path)
+        if key is None:
+            return True
+        if key in visited:
+            logging.debug("Skipping already visited folder %s", str(path))
+            return False
+        visited.add(key)
+        return True
+
+    def _get_files(self, from_path, fileclasses, j, visited):
+        if not self._first_visit(from_path, visited):
+            return
         try:
             with os.scandir(from_path) as iter:
                 root_path = Path(from_path)
@@ -105,7 +135,7 @@ class Directories:
                         if item.is_dir():
                             if skip_dirs:
                                 continue
-                            yield from self._get_files(item.path, fileclasses, j)
+                            yield from self._get_files(item.path, fileclasses, j, visited)
                             continue
                         elif state == DirectoryState.EXCLUDED:
                             continue
@@ -130,11 +160,13 @@ class Directories:
         except OSError:
             pass
 
-    def _get_folders(self, from_folder, j):
+    def _get_folders(self, from_folder, j, visited):
         j.check_if_cancelled()
+        if not self._first_visit(from_folder.path, visited):
+            return
         try:
             for subfolder in from_folder.subfolders:
-                yield from self._get_folders(subfolder, j)
+                yield from self._get_folders(subfolder, j, visited)
             state = self.get_state(from_folder.path)
             if state != DirectoryState.EXCLUDED:
                 from_folder.is_ref = state == DirectoryState.REFERENCE
@@ -169,11 +201,14 @@ class Directories:
         :rtype: list of Path
         """
         try:
-            subpaths = [p for p in path.glob("*") if p.is_dir()]
-            subpaths.sort(key=lambda x: x.name.lower())
-            return subpaths
+            # scandir knows each entry's type from the directory listing, so unlike
+            # glob() + is_dir() it doesn't need a separate stat call for every file.
+            with os.scandir(path) as entries:
+                subpaths = [Path(entry.path) for entry in entries if entry.is_dir()]
         except OSError:
             return []
+        subpaths.sort(key=lambda x: x.name.lower())
+        return subpaths
 
     def get_files(self, fileclasses=None, j=job.nulljob):
         """Returns a list of all files that are not excluded.
@@ -183,8 +218,9 @@ class Directories:
         if fileclasses is None:
             fileclasses = [fs.File]
         file_count = 0
+        visited = set()
         for path in self._dirs:
-            for file in self._get_files(path, fileclasses=fileclasses, j=j):
+            for file in self._get_files(path, fileclasses=fileclasses, j=j, visited=visited):
                 file_count += 1
                 if not isinstance(j, job.NullJob):
                     j.set_progress(-1, tr("Collected {} files to scan").format(file_count))
@@ -198,9 +234,10 @@ class Directories:
         if folderclass is None:
             folderclass = fs.Folder
         folder_count = 0
+        visited = set()
         for path in self._dirs:
             from_folder = folderclass(path)
-            for folder in self._get_folders(from_folder, j):
+            for folder in self._get_folders(from_folder, j, visited):
                 folder_count += 1
                 if not isinstance(j, job.NullJob):
                     j.set_progress(-1, tr("Collected {} folders to scan").format(folder_count))
@@ -219,12 +256,29 @@ class Directories:
         if state != DirectoryState.NORMAL:
             self.states[path] = state
             return state
-        # find the longest parent path that is in states and return that state if found
+        # Inherit from the nearest parent that has a state, or that is excluded by default (a
+        # hidden folder or one matching an exclusion rule). Default exclusions only apply from the
+        # selected root folder down: a root added inside a hidden folder is still scanned.
         # NOTE: path.parents is ordered longest to shortest
+        root_depth = self._containing_root_depth(path)
+        depth = len(path.parts)
         for parent_path in path.parents:
+            depth -= 1
             if parent_path in self.states:
                 return self.states[parent_path]
+            if (
+                root_depth is not None
+                and depth >= root_depth
+                and self._default_state_for_path(parent_path) == DirectoryState.EXCLUDED
+            ):
+                return DirectoryState.EXCLUDED
         return state
+
+    def _containing_root_depth(self, path):
+        """Number of path parts of the selected root folder containing ``path``, or None."""
+        key = _path_key(path)
+        depths = [len(root.parts) for root in self._dirs if _is_within(key, _path_key(root))]
+        return max(depths, default=None)
 
     def has_any_file(self):
         """Returns whether selected folders contain any file.
@@ -276,6 +330,10 @@ class Directories:
                 root_path_node = ET.SubElement(root, "root_directory")
                 root_path_node.set("path", str(root_path))
             for path, state in self.states.items():
+                if state == DirectoryState.EXCLUDED and self._default_state_for_path(path) == state:
+                    # Only a cached default (hidden folder or exclusion rule match); get_state()
+                    # recomputes it. Saving these made the file grow with every scan.
+                    continue
                 state_node = ET.SubElement(root, "state")
                 state_node.set("path", str(path))
                 state_node.set("value", str(state))
@@ -291,7 +349,11 @@ class Directories:
         """
         if self.get_state(path) == state:
             return
+        # Drop states of subfolders: they now inherit the new state. A string prefix check is
+        # used because ``path in p.parents`` builds every parent of every state, which took
+        # seconds with thousands of deep states.
+        prefix = os.path.join(_path_key(path), "")
         for iter_path in list(self.states.keys()):
-            if path in iter_path.parents:
+            if _path_key(iter_path).startswith(prefix):
                 del self.states[iter_path]
         self.states[path] = state

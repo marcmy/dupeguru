@@ -71,6 +71,9 @@ def gen(
         filereplace(confpath, conf_out, **confrepl)
     # Call the sphinx_build function, which is the same as doing sphinx-build from cli
     try:
-        sphinx_build([str(basepath), str(destpath)])
-    except SystemExit:
-        print("Sphinx called sys.exit(), but we're cancelling it because we don't actually want to exit")
+        status = sphinx_build([str(basepath), str(destpath)])
+    except SystemExit as exc:
+        # Multiprocessing workers must report a normal exception, not exit silently.
+        status = exc.code
+    if status not in (None, 0):
+        raise RuntimeError(f"Sphinx help build failed for {basepath} (exit {status})")

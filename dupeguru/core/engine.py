@@ -24,7 +24,9 @@ from dupeguru.hscommon.util import flatten, multi_replace
 ) = range(3)
 
 JOB_REFRESH_RATE = 100
-PROGRESS_MESSAGE = tr("%d matches found from %d groups")
+# Counts distinct files that matched at least one other file, which is what the results show.
+# Counting match pairs instead grows quadratically with the number of copies of a file.
+PROGRESS_MESSAGE = tr("%d matching files found")
 
 
 def getwords(s):
@@ -249,11 +251,11 @@ def getmatches(
         match_flags.append(MATCH_SIMILAR_WORDS)
     if no_field_order:
         match_flags.append(NO_FIELD_ORDER)
-    j.start_job(len(word_dict), PROGRESS_MESSAGE % (0, 0))
+    j.start_job(len(word_dict), PROGRESS_MESSAGE % 0)
     compared = defaultdict(set)
+    matched_files = set()
     result = []
     try:
-        word_count = 0
         # This whole 'popping' thing is there to avoid taking too much memory at the same time.
         while word_dict:
             items = word_dict.popitem()[1]
@@ -266,10 +268,11 @@ def getmatches(
                     m = get_match(ref, other, match_flags)
                     if m.percentage >= min_match_percentage:
                         result.append(m)
+                        matched_files.add(ref)
+                        matched_files.add(other)
                         if len(result) >= LIMIT:
                             return result
-            word_count += 1
-            j.add_progress(desc=PROGRESS_MESSAGE % (len(result), word_count))
+            j.add_progress(desc=PROGRESS_MESSAGE % len(matched_files))
     except MemoryError:
         # This is the place where the memory usage is at its peak during the scan.
         # Just continue the process with an incomplete list of matches.
@@ -293,26 +296,40 @@ def getmatches_by_contents(files, bigsize=0, j=job.nulljob):
     possible_matches = [files for files in size2files.values() if len(files) > 1]
     del size2files
     result = []
-    j.start_job(len(possible_matches), PROGRESS_MESSAGE % (0, 0))
-    group_count = 0
+    j.start_job(len(possible_matches), PROGRESS_MESSAGE % 0)
+    matched_file_count = 0
     for group in possible_matches:
-        for first, second in itertools.combinations(group, 2):
-            if first.is_ref and second.is_ref:
-                continue  # Don't spend time comparing two ref pics together.
-            if first.size == 0 and second.size == 0:
-                # skip hashing for zero length files
-                result.append(Match(first, second, 100))
-                continue
-            # if digests are the same (and not None) then files match
-            if first.digest_partial is not None and first.digest_partial == second.digest_partial:
-                if bigsize > 0 and first.size > bigsize:
-                    if first.digest_samples is not None and first.digest_samples == second.digest_samples:
-                        result.append(Match(first, second, 100))
-                else:
-                    if first.digest is not None and first.digest == second.digest:
-                        result.append(Match(first, second, 100))
-        group_count += 1
-        j.add_progress(desc=PROGRESS_MESSAGE % (len(result), group_count))
+        if all(file.is_ref for file in group):
+            j.add_progress(desc=PROGRESS_MESSAGE % matched_file_count)
+            continue
+        if next(iter(group)).size == 0:
+            matching_groups = [group]  # Empty files need no hashing.
+        else:
+            # Only files with the same partial hash can match. Grouping before
+            # computing the more expensive hash avoids hashing unique files.
+            partial_groups = defaultdict(list)
+            for file in group:
+                if file.digest_partial is not None:
+                    partial_groups[file.digest_partial].append(file)
+            matching_groups = []
+            digest_name = "digest_samples" if bigsize > 0 and next(iter(group)).size > bigsize else "digest"
+            for partial_group in partial_groups.values():
+                if len(partial_group) < 2:
+                    continue
+                digest_groups = defaultdict(list)
+                for file in partial_group:
+                    digest = getattr(file, digest_name)
+                    if digest is not None:
+                        digest_groups[digest].append(file)
+                matching_groups.extend(digest_group for digest_group in digest_groups.values() if len(digest_group) > 1)
+        for matching_group in matching_groups:
+            if all(file.is_ref for file in matching_group):
+                continue  # References only match each other: no pair is reported.
+            matched_file_count += len(matching_group)
+            for first, second in itertools.combinations(matching_group, 2):
+                if not (first.is_ref and second.is_ref):
+                    result.append(Match(first, second, 100))
+        j.add_progress(desc=PROGRESS_MESSAGE % matched_file_count)
     return result
 
 

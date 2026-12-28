@@ -8,9 +8,28 @@
 - [nsis][nsis] (for installer creation)
 - [msys2][msys2] (for using makefile method)
 
+Full help is built by uv in an isolated Python 3.13+ environment; the application
+continues to use your selected Python 3.10+ interpreter. See [Building help](README.md#building-help).
+
 NOTE: When installing Visual Studio or the Visual Studio Build Tools with the Windows 10 SDK on versions of Windows below 10 be sure to make sure that the Universal CRT is installed before installing Visual studio as noted in the [Windows 10 SDK Notes][win10sdk] and found at [KB2999226][KB2999226].
 
 More details on setting up python for compiling packages on windows can be found on the [python wiki][pythonWindowsCompilers] Take note of the required vc++ versions.
+
+
+### PowerShell with Python 3.15.1 (Windows x64)
+
+From the repository root, create an isolated build environment:
+
+    py -3.15 -m venv .venv
+    uv --preview-features pylock pip install --no-build --python .\.venv\Scripts\python.exe -r pylock.toml
+    .\.venv\Scripts\python.exe build.py
+
+For an installer, install NSIS first and then run:
+
+    .\.venv\Scripts\python.exe package.py
+
+The portable application is in dist/dupeguru-win64/ and the installer is
+in dist/dupeGuru_win64_<version>.exe. Python 3.15 requires PyInstaller 6.21+.
 
 ### With build.py (preferred)
 To build with a different supported Python version or architecture (32-bit or 64-bit), select that interpreter with the `py` command below instead of `-3.10`.  If you want to build additional versions while keeping all virtual environments setup use a different location for each virtual environment.
