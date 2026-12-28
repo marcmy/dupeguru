@@ -48,3 +48,12 @@ Declare dependencies in `pyproject.toml`. After changing runtime dependencies or
 uv --preview-features pylock pip compile --universal --python-version 3.10 --group dev pyproject.toml -o pylock.toml
 uv --preview-features pylock pip compile --universal --python-version 3.13 --group docs pyproject.toml -o pylock.docs.toml
 ```
+
+## Packaging dependency metadata
+
+Runtime dependency changes in `pyproject.toml` must also be reflected in the distro packaging metadata:
+
+- `pkg/debian/control` for Debian package dependencies and recommendations, plus `pkg/debian/py3dist-overrides` when a generated Python dependency should be weakened or omitted.
+- `pkg/rpm/build_rpm.py` for the Fedora-oriented RPM dependency names in the generated spec.
+
+Keep these values aligned when adding, removing, or renaming runtime dependencies. Debian and RPM package names are distribution-specific and cannot always be derived mechanically from the Python project name.

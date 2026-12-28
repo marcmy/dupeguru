@@ -78,11 +78,29 @@ your package manager. From the repository root, run:
 
 This builds the Qt resources, help, translations, and native extensions from source
 and writes the `.deb` to `build/`. No virtual environment, uv install, or separate
-application build is needed for this package. Distribution builds with
-`NO_VENV=yes` use the distro-provided Sphinx/Docutils without downloading Python
-or packages. Maintainers must use the distribution's security-patched packages
-(including fixes for CVE-2026-144963 and CVE-2026-144966); this explicit offline
-mode is not the normal locked developer/CI build.
+application build is needed for this package. The Debian changelog is generated
+from `help/changelog`, so that remains the only manually maintained changelog.
+Distribution builds with `NO_VENV=yes` use the distro-provided Sphinx/Docutils
+without downloading Python or packages. Maintainers must use the distribution's
+security-patched packages (including fixes for CVE-2026-144963 and
+CVE-2026-144966); this explicit offline mode is not the normal locked developer/CI
+build.
+
+## CI packaging and releases
+
+This fork uses [Build artifacts](.github/CI_ARTIFACTS.md) to build unsigned
+Windows x64 installers and portable ZIPs plus Linux x64 portable archives with
+SHA-256 checksums. The workflow also runs for pull requests; it does not publish
+GitHub releases. The upstream `.github/workflows/package.yml` release workflow,
+including its macOS signing and tag publishing jobs, is not enabled in this fork.
+
+For distribution maintainers, `package.py --modules-dir` accepts precompiled
+Linux extension modules and `--deb-version` overrides the generated Debian
+changelog version. The upstream `pkg/rpm/build_rpm.py` helper rebuilds an RPM
+from the Debian payload without using `alien`. Runtime dependency names follow
+Fedora-oriented RPM packages (`python3-qt5` and `python3-semantic_version`, for
+example), which may differ on other RPM distributions.
+
 
 ## Running tests
 

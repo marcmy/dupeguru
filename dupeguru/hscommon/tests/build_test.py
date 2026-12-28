@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from dupeguru.hscommon.build import build_debian_changelog
+from package import find_makensis
 
 
 @pytest.mark.parametrize("time_locale", ["C", "fr_FR.UTF-8"])
@@ -50,3 +51,30 @@ def test_build_debian_changelog_invalid_date(tmp_path):
         build_debian_changelog(source, dest, "dupeguru")
 
     assert not dest.exists()
+
+
+def test_find_makensis_prefers_path(monkeypatch):
+    monkeypatch.setattr(
+        "package.shutil.which", lambda executable: "path/makensis.exe" if executable == "makensis.exe" else None
+    )
+    assert find_makensis() == "path/makensis.exe"
+
+
+@pytest.mark.parametrize("subdir", ["NSIS", "NSIS/Bin"])
+def test_find_makensis_respects_install_root(tmp_path, monkeypatch, subdir):
+    monkeypatch.setattr("package.shutil.which", lambda _: None)
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "Program Files (x86)"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
+    executable = tmp_path / "Program Files" / subdir / "makensis.exe"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    assert find_makensis() == str(executable)
+
+
+def test_find_makensis_requires_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("package.shutil.which", lambda _: None)
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "Program Files (x86)"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
+    (tmp_path / "Program Files" / "NSIS" / "makensis.exe").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="makensis.exe"):
+        find_makensis()

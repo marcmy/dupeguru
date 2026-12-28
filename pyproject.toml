@@ -106,6 +106,9 @@ warn_unused_ignores = true
 module = [
     "PyQt5",
     "PyQt5.*",
+    # Packaging tests import package.py; PyInstaller does not ship typing stubs.
+    "PyInstaller",
+    "PyInstaller.__main__",
     "mutagen",
     "mutagen.*",
     "xxhash",
