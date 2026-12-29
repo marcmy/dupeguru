@@ -37,7 +37,7 @@ dependencies = [
     "mutagen>=1.48.1,<2.0.0",
     "distro>=1.9.0,<2.0.0",
     # Windows PyQt5 5.15.12 misreports the Qt plugin path under PyInstaller.
-    "PyQt5 >=5.15.0,<5.15.12; sys_platform == 'win32'",
+    "PyQt5 >=5.15.0,<5.15.13; sys_platform == 'win32'",
     "PyQt5 >=5.15.0,<6.0; sys_platform != 'linux' and sys_platform != 'win32'",
     "pywin32>=312; sys_platform == 'win32'",
     "semantic-version>=2.10.0,<3.0.0",
