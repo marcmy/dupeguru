@@ -1,0 +1,111 @@
+# Produce installable/portable applications, not just compiled test extensions.
+name: Build artifacts
+
+on:
+  push:
+    branches: [master, "sync/validated/**"]
+    tags: ["v*"]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 installer and portable
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.15.1
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.1"
+          architecture: x64
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Install dependencies
+        run: uv --preview-features pylock pip install --no-build --system --python python -r pylock.toml
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+      - name: Build application
+        run: python build.py
+      - name: Build Windows installer
+        run: python package.py
+      - name: Create portable ZIP and verify outputs
+        shell: pwsh
+        run: |
+          if (!(Test-Path dist/dupeguru-win64/dupeguru-win64.exe)) {
+            throw "Portable Windows executable missing"
+          }
+          $installer = @(Get-ChildItem -Path dist -Filter 'dupeGuru_win64_*.exe' -File)
+          if ($installer.Count -eq 0) { throw "Windows installer missing" }
+          Compress-Archive -Path dist/dupeguru-win64 -DestinationPath dist/dupeguru-windows-x64-portable.zip -Force
+      - name: Generate SHA-256 checksums
+        run: python scripts/write_artifact_checksums.py "dist/dupeGuru_win64_*.exe" dist/dupeguru-windows-x64-portable.zip
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dupeguru-windows-x64-installer
+          path: |
+            dist/dupeGuru_win64_*.exe
+            dist/dupeGuru_win64_*.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Windows portable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dupeguru-windows-x64-portable
+          path: |
+            dist/dupeguru-windows-x64-portable.zip
+            dist/dupeguru-windows-x64-portable.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux x64 portable
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.15.1
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.1"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Install dependencies
+        run: uv --preview-features pylock pip install --no-build --system --python python -r pylock.toml
+      - name: Build application
+        run: python build.py
+      - name: Build portable application
+        run: |
+          python -m PyInstaller --noconfirm --windowed --onedir --name dupeguru-linux --add-data build/locale:locale --add-data build/help:help run.py
+          test -x dist/dupeguru-linux/dupeguru-linux
+          tar -czf dist/dupeguru-linux-x64.tar.gz -C dist dupeguru-linux
+      - name: Generate SHA-256 checksum
+        run: python scripts/write_artifact_checksums.py dist/dupeguru-linux-x64.tar.gz
+      - name: Upload Linux portable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dupeguru-linux-x64-portable
+          path: |
+            dist/dupeguru-linux-x64.tar.gz
+            dist/dupeguru-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
