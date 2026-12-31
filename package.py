@@ -22,7 +22,6 @@ from dupeguru.hscommon.build import (
     copy_packages,
     filereplace,
     get_module_version,
-    print_and_do,
     setup_package_argparser,
 )
 
@@ -168,17 +167,18 @@ def package_source_txz():
 
 
 def find_makensis():
-    makensis = shutil.which("makensis")
+    makensis = shutil.which("makensis") or shutil.which("makensis.exe")
     if makensis:
         return makensis
-    for candidate in [
-        r"C:\Program Files (x86)\NSIS\makensis.exe",
-        r"C:\Program Files (x86)\NSIS\Bin\makensis.exe",
-        r"C:\Program Files\NSIS\makensis.exe",
-    ]:
-        if op.exists(candidate):
-            return candidate
-    raise RuntimeError("Unable to find makensis. Install NSIS or add makensis to PATH.")
+    for root in (
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+    ):
+        for relative_path in (op.join("NSIS", "makensis.exe"), op.join("NSIS", "Bin", "makensis.exe")):
+            candidate = op.join(root, relative_path)
+            if op.isfile(candidate):
+                return candidate
+    raise FileNotFoundError("NSIS makensis.exe was not found; install NSIS to build the Windows installer.")
 
 
 def package_windows():
@@ -228,9 +228,17 @@ def package_windows():
     )
     # remove version info file
     os.remove("win_version_info.txt")
-    cmd = f'"{find_makensis()}" /DVERSIONMAJOR={{0}} /DVERSIONMINOR={{1}} /DVERSIONPATCH={{2}} /DBITS={{3}} setup.nsi'
-    if print_and_do(cmd.format(version_array[0], version_array[1], version_array[2], bits)) != 0:
-        raise RuntimeError("NSIS installer creation failed")
+    subprocess.run(
+        [
+            find_makensis(),
+            "/DVERSIONMAJOR={}".format(version_array[0]),
+            "/DVERSIONMINOR={}".format(version_array[1]),
+            "/DVERSIONPATCH={}".format(version_array[2]),
+            "/DBITS={}".format(bits),
+            "setup.nsi",
+        ],
+        check=True,
+    )
 
 
 def generate_macos_spec():
