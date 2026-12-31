@@ -1,0 +1,123 @@
+name: Security checks
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master, "sync/validated/**"]
+  schedule:
+    - cron: "37 8 * * 1" # Weekly Monday audit (UTC)
+  workflow_dispatch:
+    inputs:
+      sync_base:
+        description: Previous fork SHA for automated upstream sync scans
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  actions-security:
+    name: Audit GitHub Actions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout without persisting credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check pull request workflows
+        if: github.event_name == 'pull_request'
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: v1.31.1
+          advanced-security: false
+          annotations: true
+          min-severity: high
+          min-confidence: high
+      - name: Publish workflow security findings
+        if: github.event_name != 'pull_request'
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: v1.31.1
+          min-severity: medium
+          min-confidence: high
+
+  secret-scan:
+    name: Scan introduced secrets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full commit history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the automated sync scan range
+        id: sync-range
+        if: (github.event_name == 'workflow_dispatch' && inputs.sync_base != '') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/sync/validated/'))
+        shell: bash
+        env:
+          SYNC_BASE: ${{ inputs.sync_base }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" == sync/validated/* ]]; then
+              # A new validation branch has an all-zero push base; scan the
+              # actual candidate's first parent, not the entire history.
+              read -r head parent source extra <<< "$(git rev-list --parents -n 1 HEAD)"
+              [[ -z "$extra" && "$GITHUB_REF_NAME" == "sync/validated/$parent-$source" ]]
+              SYNC_BASE="$parent"
+          fi
+          [[ "$SYNC_BASE" =~ ^[0-9a-f]{40}$ ]]
+          test "$SYNC_BASE" != "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor "$SYNC_BASE" HEAD
+          echo "base=$SYNC_BASE" >> "$GITHUB_OUTPUT"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check new commits for verified secrets
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
+        with:
+          base: ${{ steps.sync-range.outputs.base }}
+          head: ${{ steps.sync-range.outputs.head }}
+          extra_args: --results=verified
+
+  python-audit:
+    name: Weekly Python dependency audit
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_base == '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.15.1
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.1"
+      - name: Install pinned audit tool
+        run: python -m pip install --upgrade pip -r requirements-audit.txt
+      - name: Audit application and documentation lockfiles
+        run: python -m pip_audit --locked . --progress-spinner off --format json --output pip-audit.json
+      - name: Upload machine-readable security report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-vulnerability-report
+          path: pip-audit.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  sync-regression:
+    name: Upstream sync regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test merge preservation and validated publication
+        run: python3 -m unittest discover -s .github/scripts -p test_publish_validated_sync.py -v
+      - name: Verify documentation lock and isolated build routing
+        run: python3 -m unittest discover -s .github/scripts -p test_documentation_build.py -v
