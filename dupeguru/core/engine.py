@@ -21,7 +21,7 @@ from dupeguru.hscommon.util import flatten, multi_replace
 ) = range(3)
 
 JOB_REFRESH_RATE = 100
-PROGRESS_MESSAGE = tr("%d matches found from %d groups")
+PROGRESS_MESSAGE = tr("%d matching files found")
 
 
 def getwords(s):
@@ -246,11 +246,11 @@ def getmatches(
         match_flags.append(MATCH_SIMILAR_WORDS)
     if no_field_order:
         match_flags.append(NO_FIELD_ORDER)
-    j.start_job(len(word_dict), PROGRESS_MESSAGE % (0, 0))
+    j.start_job(len(word_dict), PROGRESS_MESSAGE % 0)
     compared = defaultdict(set)
+    matched_files = set()
     result = []
     try:
-        word_count = 0
         # This whole 'popping' thing is there to avoid taking too much memory at the same time.
         while word_dict:
             items = word_dict.popitem()[1]
@@ -263,10 +263,11 @@ def getmatches(
                     m = get_match(ref, other, match_flags)
                     if m.percentage >= min_match_percentage:
                         result.append(m)
+                        matched_files.add(ref)
+                        matched_files.add(other)
                         if len(result) >= LIMIT:
                             return result
-            word_count += 1
-            j.add_progress(desc=PROGRESS_MESSAGE % (len(result), word_count))
+            j.add_progress(desc=PROGRESS_MESSAGE % len(matched_files))
     except MemoryError:
         # This is the place where the memory usage is at its peak during the scan.
         # Just continue the process with an incomplete list of matches.
@@ -312,15 +313,13 @@ def _process_content_filesets(files, bigsize, process_fileset, j):
     del files
     possible_matches = [files for files in size2files.values() if len(files) > 1]
     del size2files
-    j.start_job(len(possible_matches), PROGRESS_MESSAGE % (0, 0))
-    match_count = 0
-    group_count = 0
+    j.start_job(len(possible_matches), PROGRESS_MESSAGE % 0)
+    matched_files = set()
     for same_size_files in possible_matches:
         if not all(f.is_ref for f in same_size_files):
             for fileset in _filesets_with_same_contents(same_size_files, bigsize):
-                match_count += process_fileset(fileset)
-        group_count += 1
-        j.add_progress(desc=PROGRESS_MESSAGE % (match_count, group_count))
+                process_fileset(fileset, matched_files)
+        j.add_progress(desc=PROGRESS_MESSAGE % len(matched_files))
 
 
 def getmatches_by_contents(files, bigsize=0, j=job.nulljob):
@@ -334,14 +333,13 @@ def getmatches_by_contents(files, bigsize=0, j=job.nulljob):
     """
     result = []
 
-    def process_fileset(fileset):
-        added_count = 0
+    def process_fileset(fileset, matched_files):
         for first, second in itertools.combinations(fileset, 2):
             if first.is_ref and second.is_ref:
                 continue  # Don't spend time comparing two ref pics together.
             result.append(Match(first, second, 100))
-            added_count += 1
-        return added_count
+            matched_files.add(first)
+            matched_files.add(second)
 
     _process_content_filesets(files, bigsize, process_fileset, j)
     return result
@@ -356,9 +354,9 @@ def getgroups_by_contents(files, bigsize=0, j=job.nulljob):
     """
     result = []
 
-    def process_fileset(fileset):
+    def process_fileset(fileset, matched_files):
         result.append(Group.from_exact_duplicates(fileset))
-        return len(fileset) - 1
+        matched_files.update(fileset)
 
     _process_content_filesets(files, bigsize, process_fileset, j)
     return result

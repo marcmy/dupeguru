@@ -84,5 +84,10 @@ def gen(
     if write_files:
         prepare(basepath, changelogpath, tixurl, confrepl, confpath, changelogtmpl)
     # Call the sphinx_build function, which is the same as doing sphinx-build from cli
-    if sphinx_build([*(sphinx_args or []), str(basepath), str(destpath)]):
-        raise RuntimeError("Sphinx documentation build failed")
+    try:
+        status = sphinx_build([*(sphinx_args or []), str(basepath), str(destpath)])
+    except SystemExit as exc:
+        # Multiprocessing workers must report a normal exception, not exit silently.
+        status = exc.code
+    if status not in (None, 0):
+        raise RuntimeError(f"Sphinx help build failed for {basepath} (exit {status})")
