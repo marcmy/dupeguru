@@ -1,20 +1,15 @@
-# Copyright 2018 Virgil Dupras
-#
-# This software is licensed under the "GPLv3" License as described in the "LICENSE" file,
-# which should be included with this package. The terms are also available at
-# http://www.gnu.org/licenses/gpl-3.0.html
+# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-FileCopyrightText: 2018 Virgil Dupras
+# SPDX-FileCopyrightText: 2019-2026 Andrew Senetar and dupeGuru contributors
 
 import re
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Dict, Union
-
-from sphinx.cmd.build import build_main as sphinx_build
 
 from dupeguru.hscommon.build import filereplace, read_changelog_file
 
 CHANGELOG_FORMAT = """
-{version} ({date})
-----------------------
+## {version} ({date})
 
 {description}
 """
@@ -25,28 +20,24 @@ def tixgen(tixurl: str) -> Callable[[str], str]:
     for the tix #
     """
     urlpattern = tixurl.format("\\1")  # will be replaced buy the content of the first group in re
-    R = re.compile(r"#(\d+)")
-    repl = f"`#\\1 <{urlpattern}>`__"
+    R = re.compile(r"(?<![\w/])#(\d+)")
+    repl = f"[#\\1]({urlpattern})"
     return lambda text: R.sub(repl, text)
 
 
-def gen(
+def convert_rst_links(text: str) -> str:
+    return re.sub(r"`([^`<]+)<([^<>]+)>`_", lambda match: f"[{match[1].rstrip()}]({match[2]})", text)
+
+
+def prepare(
     basepath: Path,
-    destpath: Path,
     changelogpath: Path,
     tixurl: str,
-    confrepl: Union[Dict[str, str], None] = None,
-    confpath: Union[Path, None] = None,
-    changelogtmpl: Union[Path, None] = None,
+    confrepl: dict[str, str] | None = None,
+    confpath: Path | None = None,
+    changelogtmpl: Path | None = None,
 ) -> None:
-    """Generate sphinx docs with all bells and whistles.
-
-    basepath: The base sphinx source path.
-    destpath: The final path of html files
-    changelogpath: The path to the changelog file to insert in changelog.rst.
-    tixurl: The URL (with one formattable argument for the tix number) to the ticket system.
-    confrepl: Dictionary containing replacements that have to be made in conf.py. {name: replacement}
-    """
+    """Generate the Sphinx configuration and Markdown changelog in ``basepath``."""
     if confrepl is None:
         confrepl = {}
     if confpath is None:
@@ -57,21 +48,44 @@ def gen(
     tix = tixgen(tixurl)
     rendered_logs = []
     for log in changelog:
-        description = tix(log["description"])
-        # The format of the changelog descriptions is in markdown, but since we only use bulled list
-        # and links, it's not worth depending on the markdown package. A simple regexp suffice.
-        description = re.sub(r"\[(.*?)\]\((.*?)\)", "`\\1 <\\2>`__", description)
+        description = convert_rst_links(log["description"])
+        description = tix(description)
         rendered = CHANGELOG_FORMAT.format(version=log["version"], date=log["date_str"], description=description)
         rendered_logs.append(rendered)
     confrepl["version"] = changelog[0]["version"]
-    changelog_out = Path(basepath, "changelog.rst")
+    changelog_out = Path(basepath, "changelog.md")
     filereplace(changelogtmpl, changelog_out, changelog="\n".join(rendered_logs))
     if Path(confpath).exists():
         conf_out = Path(basepath, "conf.py")
         filereplace(confpath, conf_out, **confrepl)
+
+
+def gen(
+    basepath: Path,
+    destpath: Path,
+    changelogpath: Path,
+    tixurl: str,
+    confrepl: dict[str, str] | None = None,
+    confpath: Path | None = None,
+    changelogtmpl: Path | None = None,
+    write_files: bool = True,
+    sphinx_args: Sequence[str] | None = None,
+) -> None:
+    """Generate sphinx docs with all bells and whistles.
+
+    basepath: The base sphinx source path.
+    destpath: The final path of html files
+    changelogpath: The path to the changelog file to insert in changelog.md.
+    tixurl: The URL (with one formattable argument for the tix number) to the ticket system.
+    confrepl: Dictionary containing replacements that have to be made in conf.py. {name: replacement}
+    """
+    if write_files:
+        prepare(basepath, changelogpath, tixurl, confrepl, confpath, changelogtmpl)
+    from sphinx.cmd.build import build_main as sphinx_build
+
     # Call the sphinx_build function, which is the same as doing sphinx-build from cli
     try:
-        status = sphinx_build([str(basepath), str(destpath)])
+        status = sphinx_build([*(sphinx_args or []), str(basepath), str(destpath)])
     except SystemExit as exc:
         # Multiprocessing workers must report a normal exception, not exit silently.
         status = exc.code

@@ -84,7 +84,7 @@ class DocumentationRouting(unittest.TestCase):
         with patch.object(build, "docs_python") as provision, patch.object(build, "build_one_help") as worker:
             build.build_help(all_languages=False, system_docs=True)
             provision.assert_not_called()
-            worker.assert_called_once_with("en")
+            worker.assert_called_once_with("en", write_files=True)
 
     def test_locked_help_fails_closed_when_uv_is_missing(self):
         with patch.object(build.shutil, "which", return_value=None):
