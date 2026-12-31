@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from functools import partial
 from multiprocessing import Pool
 from optparse import OptionParser
 from pathlib import Path
@@ -14,6 +15,10 @@ DOC_LANGUAGES = ["en", "de", "fr", "hy", "ru", "uk"]
 DOC_GETTEXT_DOMAIN = "dupeguru-help"
 DOC_SOURCE_PREFIX = "help/en/"
 DOC_CHANGELOG_PATH = DOC_SOURCE_PREFIX + "changelog.md"
+SITE_DOMAIN = "dupeguru.voltaicideas.net"
+SITE_URL = f"https://{SITE_DOMAIN}/"
+SITE_INDEX = "index.html"
+LATEST_RELEASE_URL = "https://github.com/arsenetar/dupeguru/releases/latest"
 
 
 def parse_args():
@@ -27,6 +32,7 @@ def parse_args():
     )
     parser.add_option("--doc", action="store_true", dest="doc", help="Build only the help file (en)")
     parser.add_option("--alldoc", action="store_true", dest="all_doc", help="Build only the help file in all languages")
+    parser.add_option("--site", action="store_true", dest="site", help="Build the GitHub Pages site")
     parser.add_option(
         "--system-docs", action="store_true", dest="system_docs", help="Use system-managed documentation tools"
     )
@@ -56,8 +62,8 @@ def parse_args():
         help="Build the python modules.",
     )
     options, args = parser.parse_args()
-    if options.system_docs and not (options.doc or options.all_doc):
-        parser.error("--system-docs requires --doc or --alldoc")
+    if options.system_docs and not (options.doc or options.all_doc or options.site):
+        parser.error("--system-docs requires --doc, --alldoc or --site")
     return options
 
 
@@ -85,12 +91,19 @@ def prepare_help():
     )
 
 
-def build_one_help(language, write_files=False):
+def build_one_help(language, write_files=False, *, website=False):
     from dupeguru.hscommon import sphinxgen
 
     print(f"Generating Help in {language}")
     help_basepath, changelog_path, tixurl, conftmpl, changelogtmpl = help_generation_parameters()
-    help_destpath = Path(".").absolute().joinpath("build", "help", language)
+    build_path = Path(".").absolute() / "build"
+    sphinx_args = ["-D", f"language={language}"]
+    if website:
+        site_path = build_path / "site"
+        help_destpath = site_path if language == "en" else site_path / "help" / language
+        sphinx_args.extend(["-t", "website"])
+    else:
+        help_destpath = build_path / "help" / language
     sphinxgen.gen(
         help_basepath,
         help_destpath,
@@ -99,7 +112,7 @@ def build_one_help(language, write_files=False):
         confpath=conftmpl,
         changelogtmpl=changelogtmpl,
         write_files=write_files,
-        sphinx_args=["-D", f"language={language}"],
+        sphinx_args=sphinx_args,
     )
 
 
@@ -138,17 +151,20 @@ def docs_python(root: Path) -> Path:
     return python
 
 
+def run_locked_docs(mode):
+    root = Path(__file__).resolve().parent
+    # The subprocess ignores inherited Python environment/user site packages, and only the
+    # docs venv receives Sphinx/Docutils. The caller's app interpreter is unchanged.
+    python = docs_python(root)
+    subprocess.check_call(
+        [str(python), "-E", "-s", str(root / "build.py"), mode, "--system-docs"],
+        cwd=root,
+    )
+
+
 def build_help(all_languages=False, system_docs=False):
     if not system_docs:
-        root = Path(__file__).resolve().parent
-        # The subprocess ignores inherited Python environment/user site packages, and only the
-        # docs venv receives Sphinx/Docutils. The caller's app interpreter is unchanged.
-        python = docs_python(root)
-        mode = "--alldoc" if all_languages else "--doc"
-        subprocess.check_call(
-            [str(python), "-E", "-s", str(root / "build.py"), mode, "--system-docs"],
-            cwd=root,
-        )
+        run_locked_docs("--alldoc" if all_languages else "--doc")
         return
 
     prepare_help()
@@ -159,6 +175,46 @@ def build_help(all_languages=False, system_docs=False):
     # Isolate Sphinx between languages to avoid cross-contaminating the output.
     with Pool(len(languages)) as p:
         p.map(build_one_help, languages)
+
+
+def write_site_redirect(path, target):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Page moved</title>
+<meta http-equiv="refresh" content="0; url={target}">
+<link rel="canonical" href="{target}">
+<p>This page has moved. <a href="{target}">Continue to the new page</a>.</p>
+</html>
+""",
+        encoding="utf-8",
+    )
+
+
+def build_site(system_docs=False):
+    if not system_docs:
+        run_locked_docs("--site")
+        return
+
+    prepare_help()
+    site_path = Path("build", "site")
+    if site_path.exists():
+        shutil.rmtree(site_path)
+    languages = doc_languages()
+    with Pool(len(languages)) as p:
+        p.map(partial(build_one_help, website=True), languages)
+    site_path.joinpath(".nojekyll").write_text("", encoding="utf-8")
+    site_path.joinpath("CNAME").write_text(f"{SITE_DOMAIN}\n", encoding="utf-8")
+    for page in site_path.rglob("*.html"):
+        relative = page.relative_to(site_path)
+        if relative.parts[0] in {"help", "downloads", "about"} or not page.is_file():
+            continue
+        target = SITE_URL if relative == Path(SITE_INDEX) else f"{SITE_URL}{relative.as_posix()}"
+        write_site_redirect(site_path / "help" / "en" / relative, target)
+    write_site_redirect(site_path / "downloads" / SITE_INDEX, LATEST_RELEASE_URL)
+    write_site_redirect(site_path / "about" / SITE_INDEX, SITE_URL)
 
 
 def build_localizations():
@@ -320,6 +376,8 @@ def main():
         Path("build").mkdir()
     if options.doc or options.all_doc:
         build_help(all_languages=bool(options.all_doc), system_docs=bool(options.system_docs))
+    elif options.site:
+        build_site(system_docs=bool(options.system_docs))
     elif options.loc:
         build_localizations()
     elif options.updatepot:
