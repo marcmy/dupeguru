@@ -31,7 +31,7 @@ For windows instructions see the [Windows Instructions](Windows.md).
 For macos instructions (qt version) see the [macOS Instructions](macos.md).
 
 ### Prerequisites
-* [Python 3.10+][python]
+* [Python 3.11+][python]
 * [uv 0.14.0][uv] (for installing development dependencies and building help from its separate lock)
 * PyQt5
 
@@ -61,7 +61,7 @@ dupeGuru comes with a makefile that can be used to build and run:
 
 ### Building help
 
-`python build.py` builds the app with your selected Python (3.10+) and generates
+`python build.py` builds the app with your selected Python (3.11+) and generates
 all six languages of HTML help using a separate Python 3.13+ environment in
 `build/.docs-env`. uv creates that environment on demand (downloading Python
 3.13 if necessary) and synchronizes it with `pylock.docs.toml`; it reuses the
@@ -121,11 +121,11 @@ To run the tests without tox, activate your virtual environment and run:
 Runtime dependencies and development dependency groups are declared in `pyproject.toml`.
 After editing them, regenerate and commit the cross-platform PEP 751 lockfile:
 
-    $ uv --preview-features pylock pip compile --universal --python-version 3.10 --group dev pyproject.toml -o pylock.toml
+    $ uv --preview-features pylock pip compile --universal --python-version 3.11 --group dev pyproject.toml -o pylock.toml
     $ uv --preview-features pylock pip compile --universal --python-version 3.13 --group docs pyproject.toml -o pylock.docs.toml
 
 Add `--upgrade` to refresh pinned versions within the declared bounds. The first
-lock contains runtime/build/test/packaging dependencies for Python 3.10+; the
+lock contains runtime/build/test/packaging dependencies for Python 3.11+; the
 second contains the modern documentation dependencies and the runtime imports
 needed by autodoc. Both root lockfiles are included in the existing
 `pip-audit --locked .` security audit.
