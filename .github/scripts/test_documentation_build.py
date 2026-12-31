@@ -74,6 +74,7 @@ class DocumentationRouting(unittest.TestCase):
                 patch.object(build, "Pool") as pool,
                 chdir(root),
             ):
+
                 def generate(worker, languages):
                     self.assertEqual(languages, ["en", "de"])
                     self.assertTrue(worker.keywords["website"])
