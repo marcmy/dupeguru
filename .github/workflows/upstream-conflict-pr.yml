@@ -1,0 +1,90 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "28 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: upstream-conflict-pr
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'marcmy/dupeguru' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    environment: upstream-sync
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+    steps:
+      - name: Check out fork
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge upstream while preserving fork workflows
+        id: sync
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FORK_BRANCH: master
+          UPSTREAM_NAME: arsenetar/dupeguru@master
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags https://github.com/arsenetar/dupeguru.git refs/heads/master
+          base="$(git rev-parse HEAD)"
+          source="$(git rev-parse FETCH_HEAD)"
+          if git merge-base --is-ancestor "$source" "$base"; then
+              echo "master already contains upstream."
+              exit 0
+          fi
+          export UPSTREAM_REF="$source"
+          # Don't replace a maintainer's existing conflict resolutions.
+          existing="$(gh pr list --repo "$GH_REPO" --state open --base master --limit 100 \
+              --json headRefName --jq '.[] | select(.headRefName | startswith("upstream-conflict/master/")) | .headRefName')"
+          if [[ -n "$existing" ]]; then
+              GH_TOKEN="${SYNC_TOKEN:-$GH_TOKEN}" bash .github/scripts/create-upstream-conflict-pr.sh
+              exit 0
+          fi
+          # Execute only the trusted fork-base script, not code from the incoming tree.
+          git show "$base:.github/scripts/publish_validated_sync.py" > "$RUNNER_TEMP/publish_validated_sync.py"
+          result="$(python3 "$RUNNER_TEMP/publish_validated_sync.py" "$base" "$source")"
+          if [[ "$result" == conflict ]]; then
+              GH_TOKEN="${SYNC_TOKEN:-$GH_TOKEN}" bash .github/scripts/create-upstream-conflict-pr.sh
+              exit 0
+          fi
+          [[ "$result" =~ ^[0-9a-f]{40}$ ]]
+          echo "published_sha=$result" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$base" >> "$GITHUB_OUTPUT"
+      - name: Dispatch canonical checks after validated sync
+        if: steps.sync.outputs.published_sha != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE_SHA: ${{ steps.sync.outputs.base_sha }}
+          PUBLISHED_SHA: ${{ steps.sync.outputs.published_sha }}
+        run: |
+          set -euo pipefail
+          # GITHUB_TOKEN pushes suppress push-triggered workflows. Dispatch only the
+          # active checks, including portable artifacts, on the canonical branch.
+          actual="$(git ls-remote --heads origin refs/heads/master | cut -f1)"
+          if [[ "$actual" != "$PUBLISHED_SHA" ]]; then
+              echo "::warning::master advanced after publication; its own checks cover the newer tip."
+              exit 0
+          fi
+          gh workflow run default.yml --repo "$GH_REPO" --ref master
+          gh workflow run build-artifacts.yml --repo "$GH_REPO" --ref master
+          gh workflow run codeql.yml --repo "$GH_REPO" --ref master
+          gh workflow run security.yml --repo "$GH_REPO" --ref master -f "sync_base=$BASE_SHA"
