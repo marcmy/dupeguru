@@ -130,6 +130,7 @@ class Directories:
         visited.add(key)
         return True
 
+    @staticmethod
     def _state_scan_priority(state):
         if state == DirectoryState.REFERENCE:
             return 0
