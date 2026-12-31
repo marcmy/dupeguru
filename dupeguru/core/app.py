@@ -80,7 +80,6 @@ JOBID2TITLE = {
 }
 
 
-
 def _unused_sibling_path(path, suffix):
     """A path that doesn't exist yet, in the same folder as ``path``."""
     candidate = path.with_name(path.name + suffix)

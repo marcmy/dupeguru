@@ -518,7 +518,6 @@ class Folder(File):
         return not is_link(path) and path.is_dir()
 
 
-
 def get_file(path, fileclasses=None):
     """Wraps ``path`` around its appropriate :class:`File` class.
 
