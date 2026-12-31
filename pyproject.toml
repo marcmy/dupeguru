@@ -16,13 +16,14 @@ maintainers = [
 ]
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "dupeguru/hscommon/LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: MacOS :: MacOS X",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX",
+    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -32,13 +33,15 @@ classifiers = [
     "Topic :: Desktop Environment :: File Managers",
 ]
 dependencies = [
-    "Send2Trash>=2.2.0,<2.3.0",
-    "mutagen>=1.46.0,<2.0.0",
-    "distro>=1.8.0,<2.0.0",
-    "PyQt5 >=5.15.0,<6.0; sys_platform != 'linux'",
-    "pywin32>=304; sys_platform == 'win32'",
-    "semantic-version>=2.0.0,<3.0.0",
-    "xxhash>=4.1.0,<4.2.0",
+    "Send2Trash>=2.2.0,<3.0.0",
+    "mutagen>=1.48.1,<2.0.0",
+    "distro>=1.9.0,<2.0.0",
+    # Windows PyQt5 5.15.12 misreports the Qt plugin path under PyInstaller.
+    "PyQt5 >=5.15.0,<5.15.13; sys_platform == 'win32'",
+    "PyQt5 >=5.15.0,<6.0; sys_platform != 'linux' and sys_platform != 'win32'",
+    "pywin32>=312; sys_platform == 'win32'",
+    "semantic-version>=2.10.0,<3.0.0",
+    "xxhash>=4.1.0,<5.0.0",
 ]
 
 [project.urls]
@@ -51,14 +54,19 @@ dupeguru = "run:main"
 
 [dependency-groups]
 build = [
-    "polib>=1.1.0,<2.0.0",
-    "sphinx>=9.0,<9.1",
+    "polib>=1.2.0,<2.0.0",
     "setuptools>=77",
 ]
-test = ["pytest>=9,<10"]
+# Build help on a separate Python 3.13+ interpreter without raising the app's minimum.
+docs = [
+    "sphinx>=9.2.0,<10.0.0",
+    "docutils>=0.23.1,<0.24.0",
+]
+test = ["pytest>=9.2.0,<10"]
 lint = ["ruff", "mypy"]
 package = [
-    "pyinstaller>=6.10,<7.0; sys_platform != 'linux'",
+    "pyinstaller>=6.21,<7.0",
+    "PyQt5>=5.15,<6; sys_platform == 'linux'",
 ]
 dev = [
     {include-group = "build"},
@@ -83,14 +91,14 @@ namespaces = false
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py310"
 extend-exclude = [".tox", "env*", "build", "help", "dupeguru/qt/dg_rc.py", "pkg"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.10"
 files = ["dupeguru"]
 warn_unused_ignores = true
 
@@ -98,6 +106,9 @@ warn_unused_ignores = true
 module = [
     "PyQt5",
     "PyQt5.*",
+    # Packaging tests import package.py; PyInstaller does not ship typing stubs.
+    "PyInstaller",
+    "PyInstaller.__main__",
     "mutagen",
     "mutagen.*",
     "xxhash",

@@ -26,6 +26,7 @@ NO_VENV ?=
 
 ifdef NO_VENV
 	VENV_PYTHON = $(PYTHON)
+	DOCS_FLAGS = --system-docs
 else
 	VENV_PYTHON = ./env/$(BIN)/python
 endif
@@ -76,7 +77,7 @@ env/.dependencies-installed: pylock.toml | reqs
 endif
 
 build/help: | env
-	$(VENV_PYTHON) build.py --doc
+	$(VENV_PYTHON) build.py --doc $(DOCS_FLAGS)
 
 dupeguru/qt/dg_rc.py: dupeguru/qt/dg.qrc
 	$(PYRCC5) dupeguru/qt/dg.qrc > dupeguru/qt/dg_rc.py

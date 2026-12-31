@@ -28,7 +28,7 @@ Rules for updating headers:
 
 ## Build and checks
 
-Use Python 3.11 or newer. Run these commands from the repository root in an active virtual environment:
+Use Python 3.10 or newer. Run these commands from the repository root in an active virtual environment:
 
 ```sh
 uv --preview-features pylock pip install -r pylock.toml
@@ -40,12 +40,13 @@ mypy
 pre-commit run --all-files
 ```
 
-Install pre-commit separately if needed. For a full Linux application build, use a virtual environment with access to system PyQt5 and install `pyrcc5`; see `README.md`. The native-only `--modules` build needs a C compiler and Python development headers but not PyQt5, Sphinx, or polib.
+Install pre-commit separately if needed. For a full Linux application build, use a virtual environment with access to system PyQt5 and install `pyrcc5`; see `README.md`. Full help uses the separate Python 3.13+ documentation lock and is provisioned automatically by uv. The native-only `--modules` build needs a C compiler and Python development headers but not PyQt5, Sphinx, or polib.
 
 Declare dependencies in `pyproject.toml`. After changing runtime dependencies or development groups, regenerate and commit the cross-platform lockfile:
 
 ```sh
-uv pip compile --universal --python-version 3.11 --group dev pyproject.toml -o pylock.toml
+uv --preview-features pylock pip compile --universal --python-version 3.10 --group dev pyproject.toml -o pylock.toml
+uv --preview-features pylock pip compile --universal --python-version 3.13 --group docs pyproject.toml -o pylock.docs.toml
 ```
 
 ## Packaging dependency metadata
