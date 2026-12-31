@@ -6,8 +6,6 @@ import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from sphinx.cmd.build import build_main as sphinx_build
-
 from dupeguru.hscommon.build import filereplace, read_changelog_file
 
 CHANGELOG_FORMAT = """
@@ -83,6 +81,8 @@ def gen(
     """
     if write_files:
         prepare(basepath, changelogpath, tixurl, confrepl, confpath, changelogtmpl)
+    from sphinx.cmd.build import build_main as sphinx_build
+
     # Call the sphinx_build function, which is the same as doing sphinx-build from cli
     try:
         status = sphinx_build([*(sphinx_args or []), str(basepath), str(destpath)])
