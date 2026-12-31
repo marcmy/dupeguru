@@ -19,7 +19,7 @@ from dupeguru.core.gui.directory_tree import STATE_ORDER
 from dupeguru.core.scanner import ScanType
 from dupeguru.core.tests.base import TestApp
 from dupeguru.core.tests.results_test import GetTestGroups
-from dupeguru.hscommon.jobprogress.job import Job, nulljob
+from dupeguru.hscommon.jobprogress.job import nulljob
 from dupeguru.hscommon.testutil import CallLogger, eq_, log_calls
 
 

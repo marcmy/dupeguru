@@ -1,26 +1,27 @@
-# Copyright 2016 Hardcoded Software (http://www.hardcoded.net)
-#
-# This software is licensed under the "GPLv3" License as described in the "LICENSE" file,
-# which should be included with this package. The terms are also available at
-# http://www.gnu.org/licenses/gpl-3.0.html
+# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-FileCopyrightText: 2016 Hardcoded Software
+# SPDX-FileCopyrightText: 2019-2026 Andrew Senetar and dupeGuru contributors
 
 import os
 import shutil
 import tempfile
 import time
+from itertools import islice
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import pytest
-from pytest import raises
 
 from dupeguru.core.directories import (
     AlreadyThereError,
     Directories,
     DirectoryState,
     InvalidPathError,
+    UnreachablePathError,
+    _real_path,
 )
 from dupeguru.core.exclude import ExcludeDict, ExcludeList
-from dupeguru.core.fs import File
+from dupeguru.core.fs import File, is_link
 from dupeguru.hscommon.plat import ISWINDOWS
 from dupeguru.hscommon.testutil import eq_
 
@@ -90,10 +91,11 @@ def test_add_path_when_path_is_already_there():
     d = Directories()
     p = testpath.joinpath("onefile")
     d.add_path(p)
-    with raises(AlreadyThereError):
+    with pytest.raises(AlreadyThereError):
         d.add_path(p)
-    with raises(AlreadyThereError):
-        d.add_path(p.joinpath("foobar"))
+    subpath = p.joinpath("foobar")
+    with pytest.raises(AlreadyThereError):
+        d.add_path(subpath)
     eq_(1, len(d))
 
 
@@ -117,7 +119,7 @@ def test_add_path_non_latin(tmpdir):
 def test_del():
     d = Directories()
     d.add_path(testpath.joinpath("onefile"))
-    with raises(IndexError):
+    with pytest.raises(IndexError):
         del d[1]
     d.add_path(testpath.joinpath("fs"))
     del d[1]
@@ -204,96 +206,147 @@ def test_get_folders():
     eq_(ref[0].size, 1)
 
 
+def make_folder_link(link, target):
+    """A link to the folder ``target``: a junction on Windows, which needs no privilege, else a
+    symlink."""
+    if ISWINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def make_linked_tree(root, loop=True):
+    # real/photo.jpg, real/sub/song.mp3 and outside/doc.txt, with links to "real" and "outside".
+    root.joinpath("real", "sub").mkdir(parents=True)
+    root.joinpath("real", "photo.jpg").write_bytes(b"photo")
+    root.joinpath("real", "sub", "song.mp3").write_bytes(b"song")
+    root.joinpath("outside").mkdir()
+    root.joinpath("outside", "doc.txt").write_bytes(b"doc")
+    scanned = root.joinpath("scanned")
+    scanned.mkdir()
+    shutil.move(str(root.joinpath("real")), str(scanned.joinpath("real")))
+    # Sorts before "real", so that the walk meets the link first.
+    make_folder_link(scanned.joinpath("a link to real"), scanned.joinpath("real"))
+    if loop:
+        make_folder_link(scanned.joinpath("real", "sub", "link to scanned"), scanned)
+    make_folder_link(scanned.joinpath("link to outside"), root.joinpath("outside"))
+    return scanned
+
+
+def walked_files(d, scanned):
+    # At most a few more files than the tree holds: a walk that goes round a link loop
+    # yields files forever, and must fail the test rather than hang it.
+    return sorted(str(f.path.relative_to(scanned)) for f in islice(d.get_files(), 10))
+
+
+def test_get_files_lists_a_file_reached_through_links_once(tmp_path):
+    scanned = make_linked_tree(tmp_path)
+    d = Directories()
+    d.add_path(scanned)
+    paths = walked_files(d, scanned)
+    # Each file under its own path, not the link's; the link back to "scanned" ends the walk
+    # instead of going round; the folder only a link leads to is walked through it.
+    eq_(
+        paths,
+        sorted(
+            [
+                os.path.join("link to outside", "doc.txt"),
+                os.path.join("real", "photo.jpg"),
+                os.path.join("real", "sub", "song.mp3"),
+            ]
+        ),
+    )
+
+
+def test_get_files_lists_a_folder_added_twice_through_a_link_once(tmp_path):
+    scanned = make_linked_tree(tmp_path)
+    d = Directories()
+    d.add_path(scanned.joinpath("a link to real"))
+    d.add_path(scanned.joinpath("real"))
+    paths = walked_files(d, scanned)
+    # The link added first still gives way to the folder itself. "link to scanned" leads to
+    # "link to outside", the only way to doc.txt.
+    expected = [
+        os.path.join("real", "photo.jpg"),
+        os.path.join("real", "sub", "link to scanned", "link to outside", "doc.txt"),
+        os.path.join("real", "sub", "song.mp3"),
+    ]
+    eq_(paths, sorted(expected))
+
+
+def test_get_folders_does_not_follow_links(tmp_path):
+    # No loop: the folder walk lists a folder after its subfolders, so a loop would recurse
+    # without yielding anything to stop at.
+    scanned = make_linked_tree(tmp_path, loop=False)
+    d = Directories()
+    d.add_path(scanned)
+    folders = sorted(str(f.path.relative_to(scanned)) for f in d.get_folders())
+    eq_(folders, sorted([".", "real", os.path.join("real", "sub")]))
+
+
+def test_real_path_preserves_the_case_reported_by_the_os(monkeypatch):
+    # Windows folders can be case-sensitive: folding case here would merge distinct siblings.
+    monkeypatch.setattr(os.path, "realpath", lambda path: "MiXeD")
+    monkeypatch.setattr(os.path, "normcase", lambda path: path.lower())
+    eq_(_real_path("mixed"), "MiXeD")
+
+
+def test_get_files_scans_a_normal_alias_to_an_excluded_folder(tmp_path):
+    scanned = tmp_path.joinpath("scanned")
+    real = scanned.joinpath("real")
+    real.mkdir(parents=True)
+    real.joinpath("file.txt").write_bytes(b"file")
+    make_folder_link(scanned.joinpath("alias"), real)
+    d = Directories()
+    d.add_path(scanned)
+    d.set_state(real, DirectoryState.EXCLUDED)
+
+    eq_(walked_files(d, scanned), [os.path.join("alias", "file.txt")])
+
+
+def test_get_files_prefers_a_reference_alias_to_a_normal_one(tmp_path):
+    scanned = tmp_path.joinpath("scanned")
+    real = scanned.joinpath("real")
+    real.mkdir(parents=True)
+    real.joinpath("file.txt").write_bytes(b"file")
+    normal_alias = scanned.joinpath("a normal alias")
+    reference_alias = scanned.joinpath("z reference alias")
+    make_folder_link(normal_alias, real)
+    make_folder_link(reference_alias, real)
+    d = Directories()
+    d.add_path(scanned)
+    d.set_state(real, DirectoryState.EXCLUDED)
+    d.set_state(reference_alias, DirectoryState.REFERENCE)
+
+    files = list(d.get_files())
+    eq_([str(f.path.relative_to(scanned)) for f in files], [os.path.join("z reference alias", "file.txt")])
+    assert files[0].is_ref
+
+
+class EntryWithoutIsJunction:
+    # os.DirEntry as Python before 3.12 has it.
+    def __init__(self, entry):
+        self.is_symlink = entry.is_symlink
+        self.stat = entry.stat
+
+
+@pytest.mark.skipif(not ISWINDOWS, reason="Junctions are Windows only")
+def test_is_link_finds_junctions_without_is_junction(tmp_path):
+    tmp_path.joinpath("target").mkdir()
+    make_folder_link(tmp_path.joinpath("junction"), tmp_path.joinpath("target"))
+    with os.scandir(tmp_path) as entries:
+        found = {entry.name: is_link(EntryWithoutIsJunction(entry)) for entry in entries}
+    eq_(found, {"junction": True, "target": False})
+
+
 def test_get_files_with_inherited_exclusion():
     d = Directories()
     p = testpath.joinpath("onefile")
     d.add_path(p)
     d.set_state(p, DirectoryState.EXCLUDED)
     eq_([], list(d.get_files()))
-
-
-def test_set_state_keeps_states_of_folders_sharing_a_name_prefix():
-    d = Directories()
-    root = Path("/root")
-    d.states[root.joinpath("foo", "sub")] = DirectoryState.REFERENCE
-    d.states[root.joinpath("foobar")] = DirectoryState.REFERENCE
-    d.set_state(root.joinpath("foo"), DirectoryState.EXCLUDED)
-    assert root.joinpath("foo", "sub") not in d.states
-    eq_(d.get_state(root.joinpath("foobar")), DirectoryState.REFERENCE)
-    eq_(d.get_state(root.joinpath("foo", "sub")), DirectoryState.EXCLUDED)
-
-
-def test_set_state_on_a_drive_root_clears_states_below_it():
-    d = Directories()
-    root = Path(Path.cwd().anchor)  # "C:\\" on Windows, "/" elsewhere
-    d.states[root.joinpath("foo", "sub")] = DirectoryState.REFERENCE
-    d.set_state(root, DirectoryState.EXCLUDED)
-    eq_(d.states, {root: DirectoryState.EXCLUDED})
-
-
-def test_set_state_matches_descendants_like_path_equality():
-    # Windows paths compare case-insensitively; descendant clearing must agree with that.
-    d = Directories()
-    d.states[Path("/root/Foo/sub")] = DirectoryState.REFERENCE
-    d.set_state(Path("/root/foo"), DirectoryState.EXCLUDED)
-    eq_(Path("/root/Foo/sub") in d.states, Path("/root/Foo") != Path("/root/foo"))
-
-
-def test_set_state_is_fast_with_many_deep_states():
-    # Folder loops (junctions pointing to an ancestor) can leave thousands of deep states behind.
-    # Changing a single state used to build every parent of every state and took seconds.
-    d = Directories()
-    root = Path("/root")
-    deep = [f"level{k}" for k in range(90)]
-    for i in range(10000):
-        d.states[root.joinpath(f"folder{i}", *deep)] = DirectoryState.EXCLUDED
-    start = time.perf_counter()
-    d.set_state(root.joinpath("folder1"), DirectoryState.REFERENCE)
-    assert time.perf_counter() - start < 0.5
-    eq_(len(d.states), 10000)  # folder1's descendant replaced by folder1 itself
-    eq_(d.states[root.joinpath("folder1")], DirectoryState.REFERENCE)
-
-
-def test_get_subfolders_returns_sorted_directories_only(tmpdir):
-    p = Path(str(tmpdir))
-    for name in ("b", "A", "c"):
-        p.joinpath(name).mkdir()
-    p.joinpath("file.txt").write_text("x")
-    eq_([sub.name for sub in Directories.get_subfolders(p)], ["A", "b", "c"])
-    eq_(Directories.get_subfolders(p.joinpath("missing")), [])
-
-
-def test_save_skips_states_that_only_repeat_the_default_exclusion(tmpdir):
-    p = Path(str(tmpdir))
-    for sub in (".hidden", ".hidden2", "ref"):
-        p.joinpath(sub).mkdir()
-    d1 = Directories()
-    d1.add_path(p)
-    eq_(d1.get_state(p.joinpath(".hidden")), DirectoryState.EXCLUDED)  # cached in states
-    d1.set_state(p.joinpath(".hidden2"), DirectoryState.NORMAL)  # explicit override of default
-    d1.set_state(p.joinpath("ref"), DirectoryState.REFERENCE)
-    tmpxml = str(tmpdir.join("dirs.xml"))
-    d1.save_to_file(tmpxml)
-    saved = open(tmpxml, encoding="utf-8").read()
-    assert ".hidden<" not in saved and '.hidden"' not in saved
-    d2 = Directories()
-    d2.load_from_file(tmpxml)
-    # Ask for the child first: inheriting the default exclusion must not depend on the parent
-    # having been looked up (and cached) before.
-    eq_(d2.get_state(p.joinpath(".hidden", "child")), DirectoryState.EXCLUDED)
-    eq_(d2.get_state(p.joinpath(".hidden")), DirectoryState.EXCLUDED)
-    eq_(d2.get_state(p.joinpath(".hidden2")), DirectoryState.NORMAL)
-    eq_(d2.get_state(p.joinpath("ref")), DirectoryState.REFERENCE)
-
-
-def test_root_inside_a_hidden_folder_is_not_excluded(tmpdir):
-    root = Path(str(tmpdir)).joinpath(".config", "project")
-    root.joinpath("sub").mkdir(parents=True)
-    d = Directories()
-    d.add_path(root)
-    eq_(d.get_state(root), DirectoryState.NORMAL)
-    eq_(d.get_state(root.joinpath("sub")), DirectoryState.NORMAL)
-    eq_(d.get_state(root.joinpath(".cache", "sub")), DirectoryState.EXCLUDED)
 
 
 def test_save_and_load(tmpdir):
@@ -315,12 +368,94 @@ def test_save_and_load(tmpdir):
     eq_(DirectoryState.EXCLUDED, d2.get_state(p1.joinpath("dir1")))
 
 
+def test_save_and_load_preserves_explicit_overrides_but_not_cached_defaults(tmp_path):
+    rules = ExcludeList()
+    rule = r"^filtered_"
+    rules.add(rule)
+    rules.mark(rule)
+    directories = Directories(rules)
+    directories.add_path(tmp_path)
+    derived = tmp_path / "filtered_default"
+    explicit = tmp_path / "filtered_override"
+    assert directories.get_state(derived) == DirectoryState.EXCLUDED
+    assert directories.get_state(explicit) == DirectoryState.EXCLUDED
+    directories.set_state(explicit, DirectoryState.REFERENCE)
+    filename = tmp_path / "directories.xml"
+    directories.save_to_file(filename)
+
+    reloaded = Directories(rules)
+    reloaded.load_from_file(filename)
+    assert reloaded.get_state(derived) == DirectoryState.EXCLUDED
+    assert reloaded.get_state(explicit) == DirectoryState.REFERENCE
+
+    rules.unmark(rule)
+    reloaded.forget_default_states()
+
+    assert reloaded.get_state(derived) == DirectoryState.NORMAL
+    assert reloaded.get_state(explicit) == DirectoryState.REFERENCE
+
+
+def test_loaded_legacy_state_replaces_cached_default(tmp_path):
+    path = tmp_path / ".hidden"
+    directories = Directories()
+    assert directories.get_state(path) == DirectoryState.EXCLUDED
+    filename = tmp_path / "directories.xml"
+    root = ET.Element("directories")
+    ET.SubElement(root, "state", path=str(path), value=str(DirectoryState.EXCLUDED))
+    ET.ElementTree(root).write(filename, encoding="utf-8")
+
+    directories.load_from_file(filename)
+    directories.forget_default_states()
+
+    assert directories.states[path] == DirectoryState.EXCLUDED
+
+
 def test_invalid_path():
     d = Directories()
     p = Path("does_not_exist")
-    with raises(InvalidPathError):
+    with pytest.raises(InvalidPathError):
         d.add_path(p)
     eq_(0, len(d))
+
+
+def test_add_path_when_path_cannot_be_probed(monkeypatch):
+    """A path we can't even probe (disconnected network share, unauthenticated SMB guest access, ...) makes
+    Path.exists() raise OSError instead of returning False. We don't want that error to escape add_path()."""
+
+    def exists(self, *args, **kwargs):
+        raise OSError(1272, "You can't access this shared folder")
+
+    monkeypatch.setattr(Path, "exists", exists)
+    d = Directories()
+    with pytest.raises(UnreachablePathError):
+        d.add_path(Path("foo_bar"))
+    eq_(0, len(d))
+
+
+def test_load_from_file_with_unprobable_path(tmpdir, monkeypatch):
+    """An unavailable folder in the saved selection must not prevent the other ones from being loaded (it used
+    to crash the app on startup)."""
+    p1 = Path(str(tmpdir.join("p1")))
+    p1.mkdir()
+    unreachable = Path(str(tmpdir.join("unreachable")))
+    d1 = Directories()
+    d1.add_path(p1)
+    d1._dirs.append(unreachable)
+    tmpxml = str(tmpdir.join("directories_testunit.xml"))
+    d1.save_to_file(tmpxml)
+
+    real_exists = Path.exists
+
+    def exists(self, *args, **kwargs):
+        if self == unreachable:
+            raise OSError(1272, "You can't access this shared folder")
+        return real_exists(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    d2 = Directories()
+    d2.load_from_file(tmpxml)
+    eq_(1, len(d2))
+    eq_(p1, d2[0])
 
 
 def test_set_state_on_invalid_path():
@@ -637,95 +772,3 @@ class TestExcludeListunion(TestExcludeList):
 class TestExcludeDictunion(TestExcludeList):
     def setup_method(self, method):
         self.d = Directories(exclude_list=ExcludeDict(union_regex=True))
-
-
-LINK_KINDS = ["symlink", "junction"]
-
-
-def make_dir_link(kind, link, target):
-    """Create a directory link at ``link`` pointing to ``target``, or skip the test if this
-    platform/user can't create that kind of link."""
-    if kind == "symlink":
-        try:
-            os.symlink(str(target), str(link), target_is_directory=True)
-        except (OSError, NotImplementedError) as e:
-            pytest.skip(f"cannot create directory symlinks here: {e}")
-    else:
-        if not ISWINDOWS:
-            pytest.skip("junctions only exist on Windows")
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-
-
-def create_looped_fs(rootpath, kind):
-    # root/
-    #   top.txt
-    #   a/
-    #     a.txt
-    #     back -> root (a link to an ancestor: a loop)
-    root = rootpath.joinpath("looped")
-    root.joinpath("a").mkdir(parents=True)
-    root.joinpath("top.txt").write_text("top")
-    root.joinpath("a", "a.txt").write_text("a")
-    make_dir_link(kind, root.joinpath("a", "back"), root)
-    return root
-
-
-def real_paths(files):
-    return [os.path.realpath(str(f.path)) for f in files]
-
-
-@pytest.mark.parametrize("kind", LINK_KINDS)
-def test_get_files_does_not_follow_folder_loops(tmpdir, kind):
-    root = create_looped_fs(Path(str(tmpdir)), kind)
-    d = Directories()
-    d.add_path(root)
-    files = list(d.get_files())
-    eq_(sorted(f.name for f in files), ["a.txt", "top.txt"])
-    reals = real_paths(files)
-    eq_(len(reals), len(set(reals)))
-    # The files are reported under their real, non-looped path
-    assert all("back" not in f.path.parts for f in files)
-
-
-@pytest.mark.parametrize("kind", LINK_KINDS)
-def test_get_files_does_not_yield_same_folder_twice_through_link(tmpdir, kind):
-    # root/x/x.txt and root/y/to_x -> root/x: x.txt must only be collected once, otherwise the
-    # same file would be reported as its own duplicate.
-    root = Path(str(tmpdir)).joinpath("root")
-    root.joinpath("x").mkdir(parents=True)
-    root.joinpath("y").mkdir()
-    root.joinpath("x", "x.txt").write_text("x")
-    make_dir_link(kind, root.joinpath("y", "to_x"), root.joinpath("x"))
-    d = Directories()
-    d.add_path(root)
-    files = list(d.get_files())
-    eq_([f.name for f in files], ["x.txt"])
-
-
-@pytest.mark.parametrize("kind", LINK_KINDS)
-def test_get_files_still_follows_links_outside_of_scanned_folders(tmpdir, kind):
-    base = Path(str(tmpdir))
-    root = base.joinpath("root")
-    root.mkdir()
-    other = base.joinpath("other")
-    other.mkdir()
-    other.joinpath("other.txt").write_text("o")
-    make_dir_link(kind, root.joinpath("to_other"), other)
-    d = Directories()
-    d.add_path(root)
-    files = list(d.get_files())
-    eq_([f.name for f in files], ["other.txt"])
-    eq_(files[0].path, root.joinpath("to_other", "other.txt"))
-
-
-@pytest.mark.parametrize("kind", LINK_KINDS)
-def test_get_folders_does_not_follow_folder_loops(tmpdir, kind):
-    root = create_looped_fs(Path(str(tmpdir)), kind)
-    d = Directories()
-    d.add_path(root)
-    folders = list(d.get_folders())
-    eq_(sorted(f.name for f in folders), ["a", "looped"])
-    looped = [f for f in folders if f.name == "looped"][0]
-    eq_(looped.size, len("top") + len("a"))

@@ -518,17 +518,6 @@ class Folder(File):
         return not is_link(path) and path.is_dir()
 
 
-def is_link(entry: os.DirEntry) -> bool:
-    """Returns whether ``entry`` is a symlink or a Windows junction, which lead to another path."""
-    if entry.is_symlink():
-        return True
-    is_junction = getattr(entry, "is_junction", None)
-    if is_junction is not None:
-        return is_junction()
-    # Before Python 3.12, a junction only shows in its reparse tag.
-    reparse_tag = getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0)
-    return reparse_tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
-
 
 def get_file(path, fileclasses=None):
     """Wraps ``path`` around its appropriate :class:`File` class.
