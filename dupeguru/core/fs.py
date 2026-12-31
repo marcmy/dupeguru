@@ -412,7 +412,7 @@ def is_junction(path) -> bool:
     if platform != "win32":
         return False
     try:
-        if isinstance(path, os.DirEntry):
+        if isinstance(path, os.DirEntry) or (hasattr(path, "stat") and not isinstance(path, (str, bytes, os.PathLike))):
             st = path.stat(follow_symlinks=False)
         else:
             st = os.lstat(path)
