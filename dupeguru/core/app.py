@@ -959,6 +959,7 @@ class DupeGuru(Broadcaster):
                 setattr(scanner, k, v)
         if self.app_mode == AppMode.PICTURE:
             scanner.cache_path = self._get_picture_cache_path()
+        self.results.apply_filter(None)
         self.results.groups = []
         self._recreate_result_table()
         self._results_changed()
