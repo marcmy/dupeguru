@@ -10,6 +10,9 @@ These instructions are for the Qt version of the UI on macOS.
 - [Homebrew][homebrew]
 - [qt5](https://www.qt.io/)
 
+Full help is built by uv in an isolated Python 3.13+ environment; the application
+continues to use your selected Python 3.10+ interpreter. See [Building help](README.md#building-help).
+
 #### Prerequisite setup
 1. Install Xcode if desired
 2. Install [Homebrew][homebrew], if not on the path after install (arm based Macs) create `~/.zshrc`

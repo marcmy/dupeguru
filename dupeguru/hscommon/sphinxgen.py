@@ -6,8 +6,6 @@ import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from sphinx.cmd.build import build_main as sphinx_build
-
 from dupeguru.hscommon.build import filereplace, read_changelog_file
 
 CHANGELOG_FORMAT = """
@@ -83,6 +81,13 @@ def gen(
     """
     if write_files:
         prepare(basepath, changelogpath, tixurl, confrepl, confpath, changelogtmpl)
+    from sphinx.cmd.build import build_main as sphinx_build
+
     # Call the sphinx_build function, which is the same as doing sphinx-build from cli
-    if sphinx_build([*(sphinx_args or []), str(basepath), str(destpath)]):
-        raise RuntimeError("Sphinx documentation build failed")
+    try:
+        status = sphinx_build([*(sphinx_args or []), str(basepath), str(destpath)])
+    except SystemExit as exc:
+        # Multiprocessing workers must report a normal exception, not exit silently.
+        status = exc.code
+    if status not in (None, 0):
+        raise RuntimeError(f"Sphinx help build failed for {basepath} (exit {status})")
