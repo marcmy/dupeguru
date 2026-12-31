@@ -21,7 +21,7 @@ from dupeguru.hscommon.util import flatten, multi_replace
 ) = range(3)
 
 JOB_REFRESH_RATE = 100
-PROGRESS_MESSAGE = tr("%d matching files found")
+PROGRESS_MESSAGE = tr("%d matching files found")  # xgettext: python-format
 
 
 def getwords(s):
