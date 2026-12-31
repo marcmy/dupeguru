@@ -8,6 +8,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,6 +43,55 @@ class DocumentationRouting(unittest.TestCase):
             options = build.parse_args()
             self.assertTrue(options.doc)
             self.assertTrue(options.system_docs)
+
+    def test_cli_routes_site_in_system_docs_mode(self):
+        with patch.object(sys, "argv", ["build.py", "--site", "--system-docs"]):
+            options = build.parse_args()
+            self.assertTrue(options.site)
+            self.assertTrue(options.system_docs)
+
+    def test_site_uses_locked_documentation_interpreter(self):
+        with (
+            patch.object(build, "docs_python", return_value=Path("docs-python")),
+            patch.object(build.subprocess, "check_call") as call,
+            patch.object(build, "prepare_help") as prepare,
+        ):
+            build.build_site()
+            self.assertEqual(call.call_args.args[0][:3], ["docs-python", "-E", "-s"])
+            self.assertEqual(call.call_args.args[0][-2:], ["--site", "--system-docs"])
+            prepare.assert_not_called()
+
+    def test_system_site_does_not_provision_docs_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            site = root / "build" / "site"
+            site.mkdir(parents=True)
+            (site / "stale.html").touch()
+            with (
+                patch.object(build, "docs_python") as provision,
+                patch.object(build, "prepare_help"),
+                patch.object(build, "doc_languages", return_value=["en", "de"]),
+                patch.object(build, "Pool") as pool,
+                chdir(root),
+            ):
+                def generate(worker, languages):
+                    self.assertEqual(languages, ["en", "de"])
+                    self.assertTrue(worker.keywords["website"])
+                    site.mkdir(parents=True)
+                    (site / "index.html").touch()
+                    localized = site / "help" / "de"
+                    localized.mkdir(parents=True)
+                    (localized / "index.html").write_text("German", encoding="utf-8")
+
+                pool.return_value.__enter__.return_value.map.side_effect = generate
+                build.build_site(system_docs=True)
+                provision.assert_not_called()
+            self.assertFalse((site / "stale.html").exists())
+            self.assertEqual((site / "help" / "de" / "index.html").read_text(), "German")
+            self.assertIn(f'url={build.SITE_URL}"', (site / "help" / "en" / "index.html").read_text())
+            self.assertIn(build.LATEST_RELEASE_URL, (site / "downloads" / "index.html").read_text())
+            self.assertEqual((site / "CNAME").read_text(), f"{build.SITE_DOMAIN}\n")
+            self.assertTrue((site / ".nojekyll").is_file())
 
     def test_fresh_environment_is_provisioned_and_synced(self):
         with tempfile.TemporaryDirectory() as tmp:
